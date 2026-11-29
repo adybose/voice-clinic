@@ -223,3 +223,36 @@ Nine milestones, each ending in something you can demo; they become the task lis
 - [ ] D6: FastAPI + SQLite and React + Vite PWA
 - [ ] Demo languages: patient Hindi and Odia, doctor English and Kannada
 - [ ] Hackathon prompt: the submitted 80–800 word prompt must stand alone, so it is written separately from the spec and task files used with Claude Code
+
+## Implementation decisions (29 Nov 2026, override earlier text where they conflict)
+
+### Telephony and tunnels
+- Judges call **in** during the demo. Development uses the Twilio number (`TWILIO_PHONE_NUMBER`, a US number on a trial account: only verified numbers can call it, a trial message plays first, custom SMS text is blocked). The demo needs an Indian number (Exotel, Vobiz or Plivo, all supported by Dograh) so judges can call without international dialling. Until then: Dograh's browser test call, or an outbound call from Dograh to a verified mobile.
+- Dograh's public URL is its built-in Cloudflare quick tunnel (started by `start_docker.sh`, profile `tunnel`). `PUBLIC_BASE_URL` must stay unset in `infra/dograh/.env`: setting it to an ngrok URL routes the Dograh UI's own browser requests through ngrok's warning page and breaks the UI. The quick-tunnel URL changes on every restart; `scripts/update-twilio-webhook.sh` re-points the Twilio number's voice webhook to `https://<tunnel>/api/v1/telephony/inbound/run`. ngrok is not used.
+- Dograh's Postgres and Redis are on host ports 55432 and 56379 (`infra/dograh/docker-compose.override.yaml`) to avoid clashing with local services.
+- One Dograh inbound workflow (`clinic-inbound`) serves the number: it first calls `lookup_patient` with the caller's number, then branches to post-visit (known patient with a finalised prescription) or booking. The caller-number variable name in Dograh must be confirmed through the Dograh MCP (node schemas, docs search) before building the branch.
+
+### Models
+| Use | Setting | Value | Measured |
+| --- | --- | --- | --- |
+| Live interpreter translation | `GEMINI_LIVE_MODEL`, thinking `GEMINI_LIVE_THINKING_LEVEL=minimal` | `gemini-3.6-flash` | ~1.1 s Hindi, ~1.5 s Odia |
+| Live fallback | `GEMINI_LIVE_FALLBACK_MODEL` | `gemini-3.1-flash-lite` | ~1.2–1.4 s |
+| Live last resort | Sarvam `POST /translate`, `mode=formal` | `mayura` | ~0.9 s, formal register |
+| Non-live (prescription in plain words, summaries, department mapping) | `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-3.6-flash` / `gemini-3-flash-preview` | |
+| Dograh phone agent LLM | set in Dograh model config `clinic-hindi` | `gemini-3.6-flash` (custom value) | |
+- Rejected: `gemini-3.5-flash-lite` (inserted a Spanish word into Odia), Sarvam `modern-colloquial` mode (mixes English words), `gemini-2.5-flash` (closed to new users), `gemini-3.7/3.8-flash` (timeouts).
+- Thinking is set through `generationConfig.thinkingConfig.thinkingLevel`. Keep prompts short; ask for JSON output.
+
+### Interpreter pipeline (Pipecat in the Clinic API)
+- Transport: `SmallWebRTCTransport` (`pipecat.transports.smallwebrtc.transport`), audio only; the browser client uses `@pipecat-ai/client-js` with `@pipecat-ai/small-webrtc-transport`. The Clinic API exposes the offer endpoint for a session.
+- VAD: `SileroVADAnalyzer` (core dependency), stop threshold ~0.8 s.
+- STT: `SarvamSTTService` (`pipecat.services.sarvam.stt`) with automatic language detection so both speakers are recognised.
+- Turn router (custom `FrameProcessor`): on each final transcription decide the role. Expected role alternates starting with the doctor; the detected language (STT language code, else the Unicode script of the transcript: Devanagari = Hindi, Odia block = Odia, Kannada block = Kannada, Latin = English) overrides the expectation when it clearly matches the other party. Then call the translator and push the text to TTS in the listener's language.
+- Translator: one Gemini call returning JSON `{translation, unsure, reason}` with the glossary and style rules; fallback chain from Models above. If `unsure`, speak a short "please repeat" line to the same speaker instead.
+- TTS: `SarvamTTSService` (`pipecat.services.sarvam.tts`, `bulbul:v3`); switch language/voice per turn (settings update frame, or one TTS service per language behind the router). Verify the mechanism against the installed Pipecat.
+- Echo guard: drop microphone audio and transcriptions between bot-started and bot-stopped speaking (a small gate processor, or Pipecat's user-mute strategies where they fit).
+- Events to the app over the WebRTC data channel (RTVI server messages): status changes and each turn with role, both texts, unsure flag and latency.
+- Persist every turn to `turns` with timings: stt_ms, translate_ms, tts_first_audio_ms, total_ms.
+
+### Ports
+Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 55432 · Redis 56379.
