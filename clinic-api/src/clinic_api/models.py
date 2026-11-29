@@ -1,1 +1,179 @@
-"""Database tables (filled in T1.2)."""
+"""Database tables. Datetimes are timezone-aware: SQLModel stores them as UTC
+and returns them in UTC. Convert to DEMO_TIMEZONE only for display and read-back."""
+
+from datetime import UTC, date, datetime
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import JSON, Column, Index
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Department(StrEnum):
+    GENERAL_MEDICINE = "General Medicine"
+    PAEDIATRICS = "Paediatrics"
+    GYNAECOLOGY = "Gynaecology"
+    ORTHOPAEDICS = "Orthopaedics"
+    DERMATOLOGY = "Dermatology"
+    ENT = "ENT"
+
+
+class SlotStatus(StrEnum):
+    OPEN = "open"
+    BOOKED = "booked"
+
+
+class AppointmentStatus(StrEnum):
+    BOOKED = "booked"
+    IN_CONSULTATION = "in_consultation"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class SessionKind(StrEnum):
+    CONSULTATION = "consultation"
+    PRESCRIPTION = "prescription"
+
+
+class Role(StrEnum):
+    DOCTOR = "doctor"
+    PATIENT = "patient"
+
+
+class RoleSource(StrEnum):
+    ALTERNATION = "alternation"
+    LANGUAGE_CHECK = "language_check"
+
+
+class QuestionStatus(StrEnum):
+    OPEN = "open"
+    ANSWERED = "answered"
+
+
+class EventKind(StrEnum):
+    CALL = "call"
+    SMS = "sms"
+    TOOL = "tool"
+    EMERGENCY = "emergency"
+
+
+class Timestamped(SQLModel):
+    created_at: datetime = Field(default_factory=utcnow, nullable=False)
+    updated_at: datetime = Field(
+        default_factory=utcnow, nullable=False, sa_column_kwargs={"onupdate": utcnow}
+    )
+
+
+class DepartmentRow(Timestamped, table=True):
+    __tablename__ = "departments"
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(unique=True)
+
+
+class Patient(Timestamped, table=True):
+    __tablename__ = "patients"
+    id: int | None = Field(default=None, primary_key=True)
+    phone: str = Field(unique=True, index=True)
+    name: str | None = None
+    age: int | None = None
+    language: str = "hi-IN"
+
+
+class Doctor(Timestamped, table=True):
+    __tablename__ = "doctors"
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    department: str = Field(index=True)
+    language: str
+
+
+class Slot(Timestamped, table=True):
+    __tablename__ = "slots"
+    __table_args__ = (Index("ix_slots_doctor_start", "doctor_id", "start_at"),)
+    id: int | None = Field(default=None, primary_key=True)
+    doctor_id: int = Field(foreign_key="doctors.id")
+    start_at: datetime
+    status: str = SlotStatus.OPEN
+
+
+class Appointment(Timestamped, table=True):
+    __tablename__ = "appointments"
+    id: int | None = Field(default=None, primary_key=True)
+    patient_id: int = Field(foreign_key="patients.id", index=True)
+    slot_id: int = Field(foreign_key="slots.id", unique=True)
+    token: int
+    complaint_original: str
+    complaint_en: str | None = None
+    department: str
+    status: str = AppointmentStatus.BOOKED
+
+
+class InterpreterSession(Timestamped, table=True):
+    __tablename__ = "sessions"
+    id: int | None = Field(default=None, primary_key=True)
+    appointment_id: int = Field(foreign_key="appointments.id", index=True)
+    kind: str
+    doctor_lang: str
+    patient_lang: str
+    started_at: datetime = Field(default_factory=utcnow)
+    ended_at: datetime | None = None
+
+
+class Turn(Timestamped, table=True):
+    __tablename__ = "turns"
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: int = Field(foreign_key="sessions.id", index=True)
+    role: str
+    role_source: str
+    detected_lang: str | None = None
+    source_text: str
+    translated_text: str | None = None
+    unsure: bool = False
+    stt_ms: int | None = None
+    translate_ms: int | None = None
+    tts_first_audio_ms: int | None = None
+    total_ms: int | None = None
+
+
+class Prescription(Timestamped, table=True):
+    __tablename__ = "prescriptions"
+    id: int | None = Field(default=None, primary_key=True)
+    appointment_id: int = Field(foreign_key="appointments.id", unique=True)
+    # Each item: medicine, dose, timing, food_relation, duration
+    items: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    advice: str | None = None
+    follow_up_date: date | None = None
+    patient_lang_text: str | None = None
+    patient_lang_back_en: str | None = None
+    patient_lang_audio_path: str | None = None
+    finalised_at: datetime | None = None
+
+
+class VisitSummary(Timestamped, table=True):
+    __tablename__ = "visit_summaries"
+    id: int | None = Field(default=None, primary_key=True)
+    appointment_id: int = Field(foreign_key="appointments.id", unique=True)
+    summary_patient_lang: str
+    summary_en: str
+
+
+class DoctorQuestion(Timestamped, table=True):
+    __tablename__ = "doctor_questions"
+    id: int | None = Field(default=None, primary_key=True)
+    patient_id: int = Field(foreign_key="patients.id", index=True)
+    appointment_id: int | None = Field(default=None, foreign_key="appointments.id")
+    question_original: str
+    question_en: str | None = None
+    status: str = QuestionStatus.OPEN
+
+
+class EventLog(SQLModel, table=True):
+    __tablename__ = "event_log"
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)
+    payload: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=utcnow, index=True)

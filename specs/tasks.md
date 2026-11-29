@@ -8,7 +8,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 
 ## M1 Clinic API foundation
 - [x] **T1.1 Project skeleton.** `clinic_api` package: `main.py` (FastAPI app, CORS for the doctor app), `config.py` (settings from root `.env`), `db.py` (SQLite via SQLModel or SQLAlchemy), `GET /api/health`. **Check:** `uv run pytest -q` passes a health test; server starts on 8100.
-- [ ] **T1.2 Data model.** Tables from `specs/design.md` (patients, doctors, slots, appointments, sessions, turns, prescriptions, visit_summaries, doctor_questions, event_log) with created/updated timestamps. **Check:** tests create and read each table.
+- [x] **T1.2 Data model.** Tables from `specs/design.md` (patients, doctors, slots, appointments, sessions, turns, prescriptions, visit_summaries, doctor_questions, event_log) with created/updated timestamps. **Check:** tests create and read each table.
 - [ ] **T1.3 Seed and reset.** 3 doctors (General Medicine/English, General Medicine/Kannada, Paediatrics/English), 6 departments, 15-minute slots 09:00–13:00 for today and the next 2 days (Asia/Kolkata); `python -m clinic_api.seed` and `POST /api/admin/reset` (also deletes stored audio). **Check:** after reset, slot count = 3 doctors × 16 × 3 days.
 - [ ] **T1.4 AI clients.** `ai/gemini.py` (JSON-mode call, thinking level, retry once on 503/429/timeout then fallback model), `ai/sarvam.py` (translate, TTS to WAV/MP3 file, STT for files), `ai/glossary.py` (medical terms per language), `ai/lang.py` (script detection). **Check:** unit tests with mocked HTTP; one opt-in live test marked `@pytest.mark.live` (skipped by default).
 
