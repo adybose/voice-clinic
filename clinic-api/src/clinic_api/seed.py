@@ -11,10 +11,15 @@ from clinic_api.config import Settings, get_settings
 from clinic_api.db import get_engine
 from clinic_api.models import DepartmentRow, Department, Doctor, Slot
 
+# (name, department, doctor language, name in Devanagari, name in Odia script)
 DOCTORS = [
-    ("Dr. Ananya Rao", Department.GENERAL_MEDICINE, "en-IN"),
-    ("Dr. Suresh Gowda", Department.GENERAL_MEDICINE, "kn-IN"),
-    ("Dr. Meera Iyer", Department.PAEDIATRICS, "en-IN"),
+    ("Dr. Ananya Rao", Department.GENERAL_MEDICINE, "en-IN", "अनन्या राव", "ଅନନ୍ୟା ରାଓ"),
+    ("Dr. Suresh Gowda", Department.GENERAL_MEDICINE, "kn-IN", "सुरेश गौड़ा", "ସୁରେଶ ଗୌଡା"),
+    ("Dr. Meera Iyer", Department.PAEDIATRICS, "en-IN", "मीरा अय्यर", "ମୀରା ଆୟାର"),
+    ("Dr. Kavita Patnaik", Department.GYNAECOLOGY, "en-IN", "कविता पटनायक", "କବିତା ପଟ୍ଟନାୟକ"),
+    ("Dr. Rahul Hegde", Department.ORTHOPAEDICS, "kn-IN", "राहुल हेगड़े", "ରାହୁଲ ହେଗଡେ"),
+    ("Dr. Farah Khan", Department.DERMATOLOGY, "en-IN", "फ़राह ख़ान", "ଫରାହ ଖାନ"),
+    ("Dr. Vikram Shetty", Department.ENT, "en-IN", "विक्रम शेट्टी", "ବିକ୍ରମ ଶେଟ୍ଟି"),
 ]
 SLOT_MINUTES = 15
 DAY_START = time(9, 0)
@@ -57,7 +62,10 @@ def reset_and_seed(engine: Engine, settings: Settings, today: date | None = None
 
     with Session(engine) as session:
         session.add_all(DepartmentRow(name=d.value) for d in Department)
-        doctors = [Doctor(name=n, department=d.value, language=lang) for n, d, lang in DOCTORS]
+        doctors = [
+            Doctor(name=n, department=d.value, language=lang, name_hi=hi, name_od=od)
+            for n, d, lang, hi, od in DOCTORS
+        ]
         session.add_all(doctors)
         session.flush()
         for offset in range(DAYS):

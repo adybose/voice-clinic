@@ -87,6 +87,9 @@ class Doctor(Timestamped, table=True):
     __tablename__ = "doctors"
     id: int | None = Field(default=None, primary_key=True)
     name: str
+    # Name without title in the patient scripts, for read-back and SMS.
+    name_hi: str = ""
+    name_od: str = ""
     department: str = Field(index=True)
     language: str
 
@@ -108,6 +111,10 @@ class Appointment(Timestamped, table=True):
     token: int
     complaint_original: str
     complaint_en: str | None = None
+    # FR-B2 follow-ups, in the caller's words.
+    since_when: str | None = None
+    current_medicines: str | None = None
+    language: str = "hi-IN"
     department: str
     status: str = AppointmentStatus.BOOKED
 

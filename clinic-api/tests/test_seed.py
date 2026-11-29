@@ -21,14 +21,16 @@ def _audio_file(settings):
 def test_reset_seeds_doctors_departments_and_slots(engine, settings):
     counts = reset_and_seed(engine, settings, today=TODAY)
     assert counts["departments"] == 6
-    assert counts["doctors"] == 3
-    assert counts["slots"] == 3 * 16 * 3
+    assert counts["doctors"] == 7
+    assert counts["slots"] == 7 * 16 * 3
 
     with Session(engine) as s:
         doctors = s.exec(select(Doctor)).all()
-        assert {(d.department, d.language) for d in doctors} == {
-            ("General Medicine", "en-IN"), ("General Medicine", "kn-IN"), ("Paediatrics", "en-IN"),
+        assert {d.department for d in doctors} == {
+            "General Medicine", "Paediatrics", "Gynaecology", "Orthopaedics", "Dermatology", "ENT",
         }
+        assert ("General Medicine", "kn-IN") in {(d.department, d.language) for d in doctors}
+        assert all(d.name_hi and d.name_od for d in doctors)
         starts = sorted(sl.start_at for sl in s.exec(select(Slot)).all())
         assert starts[0].astimezone(IST) == datetime(2026, 11, 30, 9, 0, tzinfo=IST)
         assert starts[-1].astimezone(IST) == datetime(2026, 12, 2, 12, 45, tzinfo=IST)
@@ -49,7 +51,7 @@ def test_reset_is_idempotent_and_clears_data_and_audio(engine, settings):
     audio = _audio_file(settings)
 
     counts = reset_and_seed(engine, settings, today=TODAY)
-    assert counts["slots"] == 144
+    assert counts["slots"] == 336
     assert counts["audio_files_removed"] == 1
     assert not audio.exists()
     assert settings.audio_dir.is_dir()
@@ -63,6 +65,6 @@ def test_reset_endpoint(client, settings):
     r = client.post("/api/admin/reset")
     assert r.status_code == 200
     body = r.json()
-    assert body["slots"] == 3 * 16 * 3
-    assert body["doctors"] == 3
+    assert body["slots"] == 7 * 16 * 3
+    assert body["doctors"] == 7
     assert not audio.exists()
