@@ -1,0 +1,10 @@
+# Local overrides for voice-clinic (auto-loaded by docker compose).
+# Dograh's services reach Postgres and Redis by service name inside Docker,
+# so only the host-side ports move, avoiding clashes with a local Postgres/Redis.
+services:
+  postgres:
+    ports: !override
+      - "55432:5432"
+  redis:
+    ports: !override
+      - "56379:6379"

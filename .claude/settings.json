@@ -1,10 +1,26 @@
 {
   "permissions": {
     "allow": [
-      "Bash(uv:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(node:*)",
-      "Bash(docker compose:*)", "Bash(curl:*)", "Bash(sqlite3:*)",
-      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git commit:*)"
+      "Bash(uv:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(node:*)",
+      "Bash(docker compose:*)",
+      "Bash(curl:*)",
+      "Bash(sqlite3:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
     ],
-    "deny": ["Read(./.env)", "Read(./infra/dograh/.env)"]
+    "deny": [
+      "Read(./.env)",
+      "Read(./infra/dograh/.env)"
+    ]
+  },
+  "includeCoAuthoredBy": false,
+  "attribution": {
+    "commit": "",
+    "pr": ""
   }
 }

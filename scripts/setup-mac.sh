@@ -34,8 +34,7 @@ if [ ! -d .git ]; then git init -b main; fi
 [ -f .env ] || cp .env.example .env
 if [ -z "$(git log --oneline -1 2>/dev/null)" ]; then
   git add -A
-  git commit -q -m "chore: scaffold voice-clinic repo and setup config" \
-    -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  git commit -q -m "chore: scaffold voice-clinic repo and setup config"
 fi
 ok "$(git log --oneline -1)"
 
