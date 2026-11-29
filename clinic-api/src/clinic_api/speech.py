@@ -1,0 +1,119 @@
+"""Fixed patient-facing lines in Hindi and Odia (read-back, emergency advice, SMS).
+
+Hand-written, never model output: simple spoken words and the respectful form
+(आप / ଆପଣ). Numbers stay as digits, which Sarvam TTS reads naturally.
+"""
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from clinic_api.ai.lang import HINDI, ODIA
+
+MONTHS = {
+    HINDI: ["जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"],
+    ODIA: ["ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମେ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର"],
+}
+WEEKDAYS = {  # Monday first, as date.weekday()
+    HINDI: ["सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"],
+    ODIA: ["ସୋମବାର", "ମଙ୍ଗଳବାର", "ବୁଧବାର", "ଗୁରୁବାର", "ଶୁକ୍ରବାର", "ଶନିବାର", "ରବିବାର"],
+}
+RELATIVE_DAYS = {
+    HINDI: {0: "आज", 1: "कल", 2: "परसों"},
+    ODIA: {0: "ଆଜି", 1: "କାଲି", 2: "ପଅରଦିନ"},
+}
+DOCTOR_TITLE = {HINDI: "डॉक्टर", ODIA: "ଡାକ୍ତର"}
+
+
+def speech_lang(lang: str | None) -> str:
+    """Patient-facing lines exist in Hindi and Odia; anything else gets Hindi."""
+    return ODIA if lang == ODIA else HINDI
+
+
+def part_of_day(hour: int, lang: str) -> str:
+    lang = speech_lang(lang)
+    if hour < 12:
+        return {HINDI: "सुबह", ODIA: "ସକାଳ"}[lang]
+    if hour < 16:
+        return {HINDI: "दोपहर", ODIA: "ମଧ୍ୟାହ୍ନ"}[lang]
+    return {HINDI: "शाम", ODIA: "ସନ୍ଧ୍ୟା"}[lang]
+
+
+def time_phrase(local: datetime, lang: str) -> str:
+    """'सुबह 9 बजकर 15 मिनट' / 'ସକାଳ 9ଟା 15 ମିନିଟ'."""
+    lang = speech_lang(lang)
+    hour12 = local.hour % 12 or 12
+    pod = part_of_day(local.hour, lang)
+    if lang == ODIA:
+        return f"{pod} {hour12}ଟା" + (f" {local.minute} ମିନିଟ" if local.minute else "")
+    return f"{pod} {hour12} बजे" if not local.minute else f"{pod} {hour12} बजकर {local.minute} मिनट"
+
+
+def date_phrase(day: date, today: date, lang: str) -> str:
+    """'कल, मंगलवार 1 दिसंबर' (relative word only for today, tomorrow, day after)."""
+    lang = speech_lang(lang)
+    base = f"{WEEKDAYS[lang][day.weekday()]} {day.day} {MONTHS[lang][day.month - 1]}"
+    rel = RELATIVE_DAYS[lang].get((day - today).days)
+    return f"{rel}, {base}" if rel else base
+
+
+def doctor_phrase(name_local: str, lang: str) -> str:
+    return f"{DOCTOR_TITLE[speech_lang(lang)]} {name_local}"
+
+
+def booking_say(*, lang: str, token: int, doctor_local: str, start_local: datetime, today: date, already: bool = False) -> str:
+    lang = speech_lang(lang)
+    doc = doctor_phrase(doctor_local, lang)
+    when = f"{date_phrase(start_local.date(), today, lang)}, {time_phrase(start_local, lang)}"
+    if lang == ODIA:
+        head = "ଆପଣଙ୍କ ନାମ ଆଗରୁ ଲେଖା ହୋଇଛି।" if already else "ଆପଣଙ୍କ ନାମ ଲେଖା ହୋଇଗଲା।"
+        return f"{head} {doc}ଙ୍କୁ {when} ରେ ଦେଖାଇବେ। ଆପଣଙ୍କ ଟୋକନ ନମ୍ବର {token}। ସମୟର ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
+    head = "आपका नंबर पहले से लगा हुआ है।" if already else "आपका नंबर लग गया है।"
+    return f"{head} {doc} से {when} मिलना है। आपका टोकन नंबर {token} है। समय से पंद्रह मिनट पहले आ जाइए।"
+
+
+def upcoming_say(*, lang: str, token: int, doctor_local: str, start_local: datetime, today: date) -> str:
+    lang = speech_lang(lang)
+    doc = doctor_phrase(doctor_local, lang)
+    when = f"{date_phrase(start_local.date(), today, lang)}, {time_phrase(start_local, lang)}"
+    if lang == ODIA:
+        return f"{when} ରେ {doc}ଙ୍କ ପାଖରେ ଆପଣଙ୍କ ନାମ ଲେଖା ଅଛି, ଟୋକନ ନମ୍ବର {token}।"
+    return f"{when} {doc} के पास आपका नंबर लगा हुआ है, टोकन नंबर {token}।"
+
+
+EMERGENCY_SAY = {
+    HINDI: "कृपया देर मत कीजिए। अभी तुरंत नज़दीकी अस्पताल की इमरजेंसी में जाइए, या 108 पर फ़ोन कीजिए। "
+    "इस तकलीफ़ के लिए हम फ़ोन पर नंबर नहीं लगा सकते।",
+    ODIA: "ଦୟାକରି ଡେରି କରନ୍ତୁ ନାହିଁ। ଏବେ ତୁରନ୍ତ ନିକଟତମ ହସ୍ପିଟାଲର ଜରୁରୀକାଳୀନ ବିଭାଗକୁ ଯାଆନ୍ତୁ, କିମ୍ବା 108 ରେ ଫୋନ କରନ୍ତୁ। "
+    "ଏହି ସମସ୍ୟା ପାଇଁ ଆମେ ଫୋନରେ ସମୟ ଦେଇପାରିବୁ ନାହିଁ।",
+}
+NO_SLOTS_SAY = {
+    HINDI: "माफ़ कीजिए, अगले तीन दिन में कोई समय खाली नहीं है। कृपया कल फिर फ़ोन कीजिए।",
+    ODIA: "କ୍ଷମା କରିବେ, ଆଗାମୀ ତିନି ଦିନରେ କୌଣସି ସମୟ ଖାଲି ନାହିଁ। ଦୟାକରି କାଲି ପୁଣି ଫୋନ କରନ୍ତୁ।",
+}
+NO_PRESCRIPTION_SAY = {
+    HINDI: "आपकी दवा की पर्ची अभी हमारे पास नहीं है।",
+    ODIA: "ଆପଣଙ୍କ ଔଷଧ ପର୍ଚ୍ଚି ଏବେ ଆମ ପାଖରେ ନାହିଁ।",
+}
+PRESCRIPTION_INTRO = {
+    HINDI: "डॉक्टर ने आपके लिए यह लिखा है।",
+    ODIA: "ଡାକ୍ତର ଆପଣଙ୍କ ପାଇଁ ଏହା ଲେଖିଛନ୍ତି।",
+}
+QUESTION_LOGGED_SAY = {
+    HINDI: "आपका सवाल डॉक्टर के पास भेज दिया है। अगली बार दिखाने आएँ तो डॉक्टर से भी पूछ लीजिए।",
+    ODIA: "ଆପଣଙ୍କ ପ୍ରଶ୍ନ ଡାକ୍ତରଙ୍କ ପାଖକୁ ପଠାଇ ଦିଆଗଲା। ପରଥର ଦେଖାଇବାକୁ ଆସିଲେ ଡାକ୍ତରଙ୍କୁ ମଧ୍ୟ ପଚାରନ୍ତୁ।",
+}
+
+
+def local_dt(utc: datetime, tz: str) -> datetime:
+    return utc.astimezone(ZoneInfo(tz))
+
+
+def booking_sms(*, lang: str, hospital: str, token: int, doctor_local: str, start_local: datetime) -> str:
+    lang = speech_lang(lang)
+    day = f"{start_local.day} {MONTHS[lang][start_local.month - 1]}"
+    hhmm = f"{start_local.hour % 12 or 12}:{start_local.minute:02d}"
+    pod = part_of_day(start_local.hour, lang)
+    doc = doctor_phrase(doctor_local, lang)
+    if lang == ODIA:
+        return f"{hospital}: ଆପଣଙ୍କ ଟୋକନ ନମ୍ବର {token}। {doc}, {day}, {pod} {hhmm}। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
+    return f"{hospital}: आपका टोकन नंबर {token}। {doc}, {day}, {pod} {hhmm}। पंद्रह मिनट पहले आइए।"

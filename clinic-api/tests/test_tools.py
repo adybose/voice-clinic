@@ -1,0 +1,303 @@
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from clinic_api import triage
+from clinic_api.ai.lang import detect_script
+from clinic_api.config import get_settings
+from clinic_api.deps import get_gemini, get_now, get_sarvam
+from clinic_api.models import (
+    Appointment, Doctor, DoctorQuestion, EventLog, Patient, Prescription, Slot,
+)
+from clinic_api.seed import reset_and_seed
+
+from .fakes import FakeGemini, FakeSarvam
+
+IST = ZoneInfo("Asia/Kolkata")
+TODAY = date(2026, 11, 30)
+NOW = datetime(2026, 11, 30, 8, 0, tzinfo=IST).astimezone(UTC)
+PHONE = "+919876500001"
+STOMACH = "3 दिन से पेट में दर्द है, बुखार भी है"
+
+
+def gm(prompt):
+    return {"is_emergency": False, "reason": "", "department": "General Medicine",
+            "complaint_en": "Stomach pain for 3 days, with fever"}
+
+
+@pytest.fixture
+def ai():
+    triage.clear_cache()
+    return {"gemini": FakeGemini(gm), "sarvam": FakeSarvam()}
+
+
+@pytest.fixture
+def api(engine, settings, ai):
+    from clinic_api.main import app
+
+    reset_and_seed(engine, settings, today=TODAY)
+    app.dependency_overrides.update({
+        get_settings: lambda: settings,
+        get_gemini: lambda: ai["gemini"],
+        get_sarvam: lambda: ai["sarvam"],
+        get_now: lambda: NOW,
+    })
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+    triage.clear_cache()
+
+
+def book(api, phone=PHONE, complaint=STOMACH, **kw):
+    body = {"phone": phone, "complaint": complaint, "language": "hi-IN", "name": "रमेश", "age": 34,
+            "since_when": "3 दिन", "current_medicines": "कोई नहीं", **kw}
+    r = api.post("/api/tools/book_appointment", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def events(engine, kind):
+    with Session(engine) as s:
+        return [e.payload for e in s.exec(select(EventLog).where(EventLog.kind == kind)).all()]
+
+
+# --- red flags ---------------------------------------------------------------
+
+@pytest.mark.parametrize("complaint,lang", [
+    ("कल रात से सीने में दर्द हो रहा है", "hi-IN"),
+    ("मेरी माँ बेहोश हो गई है", "hi-IN"),
+    ("ମୋର ଛାତିରେ ଯନ୍ତ୍ରଣା ହେଉଛି", "od-IN"),
+    ("ମୁଁ ଗର୍ଭବତୀ, ରକ୍ତ ବାହାରୁଛି", "od-IN"),
+    ("saans lene mein bahut takleef", "hi-IN"),
+])
+def test_red_flag_keywords_win_even_if_model_says_no(api, engine, complaint, lang):
+    r = api.post("/api/tools/check_red_flags", json={"complaint": complaint, "language": lang}).json()
+    assert r["is_emergency"] is True and r["next"] == "emergency"
+    assert "108" in r["say"]
+    assert detect_script(r["say"]) == lang
+    assert len(events(engine, "emergency")) == 1
+
+
+def test_red_flag_from_model(api, ai):
+    ai["gemini"].data = lambda p: {"is_emergency": True, "reason": "seizure", "department": "General Medicine",
+                                   "complaint_en": "My son is shaking and not answering"}
+    r = api.post("/api/tools/check_red_flags", json={"complaint": "बेटा काँप रहा है और जवाब नहीं दे रहा", "language": "hi-IN"}).json()
+    assert r["is_emergency"] is True and r["reason"] == "seizure"
+
+
+def test_no_red_flag(api):
+    r = api.post("/api/tools/check_red_flags", json={"complaint": STOMACH, "language": "hi-IN"}).json()
+    assert r == {"is_emergency": False, "reason": "", "next": "continue", "say": ""}
+
+
+def test_keywords_not_fooled_by_substrings():
+    assert triage.keyword_flags("I need the benefits form") == []
+    assert triage.keyword_flags("I have fits since morning") == ["seizure"]
+
+
+def test_check_and_booking_share_one_model_call(api, ai):
+    api.post("/api/tools/check_red_flags", json={"complaint": STOMACH, "language": "hi-IN"})
+    book(api)
+    assert len(ai["gemini"].calls) == 1
+
+
+# --- booking -----------------------------------------------------------------
+
+def test_normal_booking(api, engine, ai):
+    out = book(api)
+    assert out["booked"] is True and out["already_booked"] is False
+    assert out["department"] == "General Medicine"
+    assert out["doctor"] == "Dr. Ananya Rao"
+    assert (out["date"], out["time"], out["token"]) == ("2026-11-30", "09:00", 1)
+    assert detect_script(out["say"]) == "hi-IN"
+    assert "अनन्या राव" in out["say"] and "सुबह 9 बजे" in out["say"] and "आज" in out["say"]
+
+    with Session(engine) as s:
+        appt = s.exec(select(Appointment)).one()
+        assert appt.complaint_original == STOMACH
+        assert appt.complaint_en.startswith("Stomach pain for 3 days, with fever.")
+        assert "Since: EN[3 दिन]." in appt.complaint_en and "Current medicines: EN[कोई नहीं]." in appt.complaint_en
+        assert (appt.since_when, appt.language) == ("3 दिन", "hi-IN")
+        assert s.get(Slot, appt.slot_id).status == "booked"
+        p = s.exec(select(Patient)).one()
+        assert (p.phone, p.name, p.age, p.language) == (PHONE, "रमेश", 34, "hi-IN")
+
+    sms = events(engine, "sms")
+    assert len(sms) == 1 and sms[0]["status"] == "pending" and sms[0]["to"] == PHONE
+    assert "टोकन नंबर 1" in sms[0]["text"] and "9:00" in sms[0]["text"]
+    tools = events(engine, "tool")
+    assert tools[-1]["tool"] == "book_appointment" and "latency_ms" in tools[-1]
+
+
+def test_tokens_and_slot_order(api):
+    a = book(api, phone="+919876500001")
+    b = book(api, phone="+919876500002")
+    c = book(api, phone="+919876500003")
+    assert (a["doctor"], a["time"], a["token"]) == ("Dr. Ananya Rao", "09:00", 1)
+    assert (b["doctor"], b["time"], b["token"]) == ("Dr. Suresh Gowda", "09:00", 1)
+    assert (c["doctor"], c["time"], c["token"]) == ("Dr. Ananya Rao", "09:15", 2)
+
+
+def test_odia_booking(api, ai):
+    ai["gemini"].data = lambda p: {"is_emergency": False, "reason": "", "department": "ENT",
+                                   "complaint_en": "Ear pain for two days"}
+    out = book(api, complaint="ଦୁଇ ଦିନ ହେଲା କାନ ଯନ୍ତ୍ରଣା", language="od-IN", name="ସୀତା", since_when="ଦୁଇ ଦିନ")
+    assert out["department"] == "ENT" and out["doctor"] == "Dr. Vikram Shetty"
+    assert detect_script(out["say"]) == "od-IN"
+    assert "ବିକ୍ରମ ଶେଟ୍ଟି" in out["say"] and "ଟୋକନ ନମ୍ବର 1" in out["say"]
+
+
+def test_child_goes_to_paediatrics(api):
+    out = book(api, age=6)
+    assert out["department"] == "Paediatrics" and out["doctor"] == "Dr. Meera Iyer"
+
+
+def test_booking_refused_on_emergency(api, engine):
+    out = book(api, complaint="सीने में दर्द और पसीना आ रहा है")
+    assert out["booked"] is False and out["is_emergency"] is True and "108" in out["say"]
+    with Session(engine) as s:
+        assert s.exec(select(Appointment)).all() == []
+        assert s.exec(select(Patient)).all() == []
+    assert len(events(engine, "emergency")) == 1
+
+
+def test_repeat_caller_not_double_booked(api, engine):
+    first = book(api)
+    again = book(api, name="रमेश कुमार", age=35)
+    assert again["booked"] is True and again["already_booked"] is True
+    assert again["appointment_id"] == first["appointment_id"]
+    assert "पहले से" in again["say"]
+    with Session(engine) as s:
+        assert len(s.exec(select(Appointment)).all()) == 1
+        p = s.exec(select(Patient)).one()
+        assert (p.name, p.age) == ("रमेश कुमार", 35)
+
+
+def test_no_slots(api, engine, ai):
+    ai["gemini"].data = lambda p: {"is_emergency": False, "reason": "", "department": "Dermatology",
+                                   "complaint_en": "Itchy rash"}
+    with Session(engine) as s:
+        derm = s.exec(select(Doctor).where(Doctor.department == "Dermatology")).one()
+        for slot in s.exec(select(Slot).where(Slot.doctor_id == derm.id)).all():
+            slot.status = "booked"
+            s.add(slot)
+        s.commit()
+    out = book(api, complaint="शरीर पर खुजली वाले दाने")
+    assert out["booked"] is False and out["reason"] == "no_slots"
+    assert out["say"].startswith("माफ़ कीजिए")
+
+
+def test_past_slots_are_skipped(api, engine):
+    from clinic_api.main import app
+    late = datetime(2026, 11, 30, 11, 50, tzinfo=IST).astimezone(UTC)
+    app.dependency_overrides[get_now] = lambda: late
+    out = book(api)
+    assert (out["date"], out["time"]) == ("2026-11-30", "12:15")
+
+
+def test_model_outage_falls_back_to_general_medicine(api, engine, ai):
+    ai["gemini"].fail = True
+    out = book(api, complaint="कान में दर्द है")
+    assert out["booked"] is True and out["department"] == "General Medicine"
+    with Session(engine) as s:
+        assert s.exec(select(Appointment)).one().complaint_en.startswith("EN[कान में दर्द है].")
+
+
+def test_model_outage_still_catches_keyword_emergency(api, ai):
+    ai["gemini"].fail = True
+    out = book(api, complaint="बच्चे को दौरा पड़ा")
+    assert out["is_emergency"] is True and out["booked"] is False
+
+
+def test_bad_phone_is_rejected(api):
+    r = api.post("/api/tools/book_appointment", json={"phone": "", "complaint": STOMACH})
+    assert r.status_code == 422
+
+
+def test_age_in_words_is_ignored_digits_are_parsed(api):
+    assert book(api, age="34 साल")["booked"] is True
+
+
+# --- lookup / pre-call -------------------------------------------------------
+
+def precall(api, number):
+    r = api.post("/api/tools/pre_call", json={"event": "call_inbound", "call_inbound": {
+        "agent_id": 1, "workflow_run_id": 9, "from_number": number, "to_number": "+15550000000"}})
+    assert r.status_code == 200
+    return r.json()["initial_context"]
+
+
+def test_pre_call_new_caller(api, engine):
+    ctx = precall(api, PHONE)
+    assert ctx["caller_status"] == "new" and ctx["caller_known"] == "no" and ctx["patient_name"] == ""
+    assert ctx["hospital_name"] == "Test Hospital"
+    assert events(engine, "call")[-1]["caller_status"] == "new"
+
+
+def test_pre_call_known_caller_with_upcoming(api):
+    book(api)
+    ctx = precall(api, "98765 00001")  # local format normalises to +91
+    assert ctx["caller_status"] == "known" and ctx["patient_name"] == "रमेश" and ctx["patient_age"] == "34"
+    assert "टोकन नंबर 1" in ctx["upcoming_say"]
+
+
+def test_pre_call_post_visit_caller(api, engine):
+    out = book(api)
+    with Session(engine) as s:
+        s.add(Prescription(appointment_id=out["appointment_id"], items=[], patient_lang_text="रात को खाने के बाद एक गोली।",
+                           finalised_at=NOW))
+        s.commit()
+    assert precall(api, PHONE)["caller_status"] == "post_visit"
+
+
+def test_pre_call_without_number(api):
+    assert precall(api, None)["caller_status"] == "new"
+
+
+def test_lookup_patient(api):
+    assert api.post("/api/tools/lookup_patient", json={"phone": PHONE}).json()["found"] is False
+    book(api)
+    out = api.post("/api/tools/lookup_patient", json={"phone": PHONE}).json()
+    assert out["found"] is True and out["upcoming"]["token"] == 1 and out["caller_status"] == "known"
+
+
+# --- post-visit tools --------------------------------------------------------
+
+def test_get_prescription(api, engine):
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["found"] is False and "पर्ची" in r["say"]
+    out = book(api)
+    with Session(engine) as s:
+        s.add(Prescription(appointment_id=out["appointment_id"], items=[], patient_lang_text="रात को खाने के बाद एक गोली।",
+                           finalised_at=NOW))
+        s.commit()
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["found"] is True and r["say"].endswith("रात को खाने के बाद एक गोली।")
+
+
+def test_unfinalised_prescription_is_not_read(api, engine):
+    out = book(api)
+    with Session(engine) as s:
+        s.add(Prescription(appointment_id=out["appointment_id"], items=[], patient_lang_text="draft"))
+        s.commit()
+    assert api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()["found"] is False
+
+
+def test_ask_doctor(api, engine):
+    out = book(api)
+    r = api.post("/api/tools/ask_doctor", json={"phone": PHONE, "question": "क्या मैं चाय पी सकता हूँ?"}).json()
+    assert r["logged"] is True and detect_script(r["say"]) == "hi-IN"
+    with Session(engine) as s:
+        q = s.exec(select(DoctorQuestion)).one()
+        assert q.appointment_id == out["appointment_id"]
+        assert q.question_en == "EN[क्या मैं चाय पी सकता हूँ?]" and q.status == "open"
+
+
+def test_ask_doctor_unknown_caller_creates_patient(api, engine):
+    r = api.post("/api/tools/ask_doctor", json={"phone": "+919000000009", "question": "ଔଷଧ କେବେ ଖାଇବି?", "language": "od-IN"}).json()
+    assert detect_script(r["say"]) == "od-IN"
+    with Session(engine) as s:
+        assert s.exec(select(Patient)).one().language == "od-IN"

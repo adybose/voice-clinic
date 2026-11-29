@@ -46,7 +46,14 @@ class Settings(BaseModel):
 
     # Demo
     hospital_name: str = ""
+    # Hospital name in the patient scripts (SMS, read-back); blank = HOSPITAL_NAME.
+    hospital_name_hi: str = ""
+    hospital_name_od: str = ""
     demo_timezone: str = "Asia/Kolkata"
+
+    def hospital_name_for(self, lang: str) -> str:
+        local = {"hi-IN": self.hospital_name_hi, "od-IN": self.hospital_name_od}.get(lang, "")
+        return local or self.hospital_name
 
     @classmethod
     def from_env(cls) -> "Settings":
