@@ -1,0 +1,225 @@
+# Voice Clinic Interpreter — Prototype Requirements & System Design
+
+Nov 29, 2026 · @Aditya B
+
+## Summary
+
+The prototype must prove one end-to-end visit in under 5 minutes: a Hindi or Odia speaker books by phone, consults a doctor who speaks English or Kannada, hears his prescription in his own language, and can call back later. Phone calls run on Dograh (local) with Sarvam speech and Gemini Flash; the consultation and prescription run in a doctor web app backed by our own Clinic API.
+
+**Demo storyline (what judges see)**
+
+1. A judge calls the number and says *"3 दिन से पेट में दर्द है, बुखार भी है"*. The agent asks age, duration and medicines, books the earliest General Medicine slot, reads back token and time, and an SMS arrives.
+2. The doctor's app shows the appointment with the complaint already in English.
+3. The doctor taps **Start** once and asks "What is the problem?". The patient hears it in Hindi and answers in Hindi; the doctor hears English. They talk back and forth hands-free, with a live two-language transcript, until the doctor taps **Stop**.
+4. The doctor types the prescription into a short form, taps **Start** again and explains it aloud. The patient hears the explanation in Hindi and asks a follow-up; the doctor hears it in English and answers. The doctor taps **Stop** and ends the visit.
+5. The judge calls the number again. The agent recognises the caller and replays the prescription in Hindi.
+
+## Users and languages
+
+The prototype supports two patient languages and two doctor languages, all available in Sarvam's speech and translation APIs. Bhojpuri speakers are served through Hindi for now.
+
+| User | Touchpoint | Languages in prototype | Device |
+| --- | --- | --- | --- |
+| Patient (migrant worker) | Phone number, in-room audio from the doctor's device, SMS | Hindi (hi-IN), Odia (od-IN) | Any phone, no data needed |
+| Doctor | Doctor web app (PWA) | English (en-IN), Kannada (kn-IN) | Phone or tablet browser |
+| Clinic admin | Seed data only: doctors, departments, slots | English | Laptop |
+
+## Functional requirements
+
+There are 23 requirements across four stages. IDs are stable so specs and tasks can refer to them.
+
+**Booking (phone call, Dograh agent)**
+
+- **FR-B1** Answer inbound calls with a short greeting and a recording/data-use notice in Hindi, then detect the caller's language from his first sentence and continue in it.
+- **FR-B2** Capture the chief complaint in the caller's words, then ask at most four follow-ups: name, age, since when, current medicines.
+- **FR-B3** Check every complaint against an emergency red-flag list (chest pain, breathlessness, unconsciousness, heavy bleeding, seizure, bleeding in pregnancy). On a match, tell him to go to the nearest emergency or call 108, log it, and do not book.
+- **FR-B4** Map the complaint to one department from a fixed list (General Medicine, Paediatrics, Gynaecology, Orthopaedics, Dermatology, ENT). Default to General Medicine when unsure.
+- **FR-B5** Book the earliest open slot in that department, create or update the patient record keyed by caller phone, and read back doctor name, date, time and token number.
+- **FR-B6** Store the complaint in the original language and as an English translation on the appointment.
+- **FR-B7** After the call, send an SMS with token, time, doctor and hospital in the patient's language and script.
+
+**Consultation (doctor web app, in the room)**
+
+- **FR-C1** The doctor sees today's appointments with token, patient name, age, language and the translated complaint.
+- **FR-C2** Starting a session fixes the language pair: doctor language from the doctor's profile, patient language from the booking (doctor can override).
+- **FR-C3** One button runs a hands-free interpreter session: **Start** opens the microphone, **Stop** ends the session. There are no per-turn button presses.
+- **FR-C4** Turn-taking is automatic. The system detects the end of each utterance from a short silence, translates it, speaks it in the other person's language, then listens for the next speaker.
+- **FR-C5** The first speaker in every session is the doctor; after that, speakers are assumed to alternate. The language detected in each utterance confirms or corrects the role, so a doctor speaking twice in a row is still treated as the doctor.
+- **FR-C6** The microphone input is ignored while translated audio is playing, so the device never translates its own voice.
+- **FR-C7** A live transcript shows every turn in both languages with its speaker, plus a status line: listening to doctor, translating, speaking to patient, listening to patient.
+- **FR-C8** Medical terms are translated using a glossary and plain words ("BP ki dawai", not a drug class name).
+- **FR-C9** When the transcript is unclear or the translation is uncertain, the system asks that same speaker to repeat, in their language, instead of guessing, and marks the turn.
+- **FR-C10** The interpreter never answers, adds or advises. It only relays what was said.
+
+**Prescription**
+
+- **FR-P1** After **Stop**, the doctor writes the prescription in a form: medicine, dose, timing, food relation, duration, plus advice and follow-up date. The written prescription is the record.
+- **FR-P2** Tapping **Start** again opens an explanation session with the same hands-free turn-taking: the doctor explains, the patient hears it in his language, and his questions come back in the doctor's language, until **Stop**.
+- **FR-P3** Ending the visit saves both transcripts and generates a plain-words version of the written prescription in the patient's language, with audio, plus a short visit summary in both languages. The doctor sees the patient-language text with an English back-translation before ending.
+
+**Post-visit (phone call)**
+
+- **FR-V1** When a known caller rings, the agent greets him by name and offers: hear prescription again, ask a question, or book a new visit.
+- **FR-V2** "Hear prescription" plays the latest confirmed prescription in his language.
+- **FR-V3** Questions are answered only from the saved prescription and summary. Anything else is logged as a question for the doctor, shown in the doctor app's inbox.
+
+## Non-functional requirements
+
+Safety and a reliable demo matter more than scale for this prototype.
+
+| Area | Requirement |
+| --- | --- |
+| Latency, phone agent | Reply starts within about 1.2 s of the caller finishing; filler line ("ek second…") before any tool call |
+| Latency, interpreter turn | Translated audio starts within 2.5 s of the speaker finishing, including about 0.8 s of silence that marks the end of a turn |
+| Safety | No diagnosis or medical advice anywhere; red-flag check on every booking; prescription content comes only from what the doctor wrote; post-visit answers only from the saved prescription |
+| Privacy | Recording/data-use notice at call start (DPDP); minimal fields (name, age, phone, language, complaint); all data local in SQLite; audio files deleted on reset |
+| Reliability | Every phone flow also runs through Dograh's in-browser test call, so the demo never depends on a carrier |
+| Observability | Every call, turn and tool call logged with timestamps, original text, translation and latency |
+| Cost | Roughly ₹2–2.5 per call minute on the chosen stack; stay inside Sarvam's free credit during development |
+
+## Out of scope
+
+These stay out of the prototype and move to later phases.
+
+| Item | Phase |
+| --- | --- |
+| WhatsApp voice-note summary, WhatsApp chat and calls | Phase 2 |
+| Outbound dose-reminder calls | Phase 2 (needs TRAI 160-series and DLT for real use) |
+| Native Bhojpuri speech model | Phase 3 |
+| Real hospital, HMIS or ABDM/ABHA integration | Phase 3 |
+| Doctor login and multi-hospital setup | Phase 2 (prototype: pick doctor from a list) |
+| Payments, lab reports, referrals | Not planned |
+
+## System architecture
+
+There are two paths into one Clinic API: phone calls go through Twilio and Dograh, and the in-room consultation goes through the doctor app. Both use the same Sarvam and Gemini services.
+
+```
+Phone path:   Patient phone <-> Twilio <-> Dograh (local) <-> AI services (Sarvam STT, Gemini Flash, Sarvam TTS)
+                               ^ SMS          | webhook tools
+                               |              v
+In-room path: Doctor + patient <-> Doctor app (PWA) <-> Clinic API (FastAPI + SQLite + Pipecat interpreter) <-> AI services
+```
+
+Dograh never stores clinic data: every lookup, booking and question goes through the Clinic API's webhook tools, and the interpreter bypasses Dograh entirely.
+
+**How each stage flows**
+
+1. **Booking:** Twilio streams call audio to Dograh. Dograh runs Sarvam STT, a Gemini agent and Sarvam TTS, and calls `check_red_flags` and `book_appointment`. The Clinic API sends the SMS through Twilio.
+2. **Consultation:** **Start** opens a WebRTC session from the doctor app to a Pipecat pipeline in the Clinic API. Silero VAD marks the end of each utterance; Sarvam STT transcribes it and detects its language; the turn step decides doctor or patient; Gemini translates; Sarvam TTS plays it on the device while the mic is muted. Transcript events stream back to the app until **Stop**.
+3. **Prescription:** the doctor saves the written prescription, then a second session explains it the same way. Ending the visit turns the written prescription into plain words in the patient's language, with audio, and saves the summary.
+4. **Post-visit:** Dograh calls `lookup_patient` with the caller's number, then `get_prescription` or `ask_doctor`.
+
+## Key design decisions
+
+Six decisions shape the build; each is a recommendation until you confirm it.
+
+**D1. The consultation runs hands-free on the doctor's device with one Start/Stop button.** The doctor opens each session and always speaks first. The session then loops: listen until about 0.8 s of silence, transcribe, translate, speak the translation, listen again. Speakers are assumed to alternate (doctor, patient, doctor), and the language detected in each utterance confirms or corrects that guess. Because the two people speak different languages, the language check works as a speaker test without voice biometrics.
+
+**D2. Dograh handles phone calls; the interpreter is a Pipecat pipeline inside the Clinic API.** Dograh is built for a caller talking to an AI agent; the consultation is two humans with the AI relaying. Pipecat, which Dograh is built on, gives the interpreter the same building blocks: browser audio over WebRTC, Silero voice-activity detection, streaming Sarvam STT and TTS, and muting the microphone while the bot speaks. One custom step in the pipeline holds the turn state and calls Gemini. Dograh still calls the Clinic API through webhook tools for bookings and lookups.
+
+**D3. A cascaded pipeline by default, a realtime speech-to-speech model as an experiment.** The default chain is Sarvam STT with language detection, then Gemini Flash (translation, plain words, `unsure` flag, medical glossary), then Sarvam TTS. It gives exact transcripts, a log per turn, and a hard rule that the model only translates. A realtime model such as Gemini Live could cut latency, but it may reply instead of translating, and its Odia and Kannada support needs checking. Try it behind a switch in M5 and keep whichever demos better in Hindi.
+
+**D4. Twilio is the development carrier, behind a tunnel.** Dograh runs on the Mac, so Twilio reaches it through ngrok or cloudflared. Twilio Indian numbers are restricted for domestic calls, so an Indian caller dialling a Twilio number pays international rates. Plan: build and demo on Dograh's web test call plus Twilio, and move to Vobiz, Plivo or Exotel once number KYC clears.
+
+**D5. Department routing uses a fixed list and a red-flag gate.** The LLM picks one of six departments or General Medicine. Red flags short-circuit to emergency advice. This keeps "right specialty" from turning into diagnosis.
+
+**D6. Python FastAPI + SQLite for the Clinic API; React + Vite PWA for the doctor app.** Python matches the Sarvam and Gemini SDKs and Dograh's Pipecat base. SQLite needs no setup and resets in one command for demos.
+
+## Data model and API contract
+
+The Clinic API owns all clinic data; Dograh and the doctor app only call it.
+
+**Tables (SQLite)**
+
+| Table | Key fields |
+| --- | --- |
+| patients | id, phone (unique), name, age, language |
+| doctors | id, name, department, language |
+| slots | id, doctor\_id, start\_at, status (open, booked) |
+| appointments | id, patient\_id, slot\_id, token, complaint\_original, complaint\_en, department, status |
+| sessions | id, appointment\_id, kind (consultation, prescription), doctor\_lang, patient\_lang, started\_at, ended\_at |
+| turns | id, session\_id, role (doctor, patient), role\_source (alternation, language\_check), detected\_lang, source\_text, translated\_text, unsure, latency\_ms |
+| prescriptions | id, appointment\_id, items (JSON), advice, follow\_up\_date, patient\_lang\_text, patient\_lang\_audio\_path, finalised\_at |
+| visit\_summaries | id, appointment\_id, summary\_patient\_lang, summary\_en |
+| doctor\_questions | id, patient\_id, appointment\_id, question\_original, question\_en, status |
+| event\_log | id, kind (call, sms, tool, emergency), payload (JSON), created\_at |
+
+**Dograh webhook tools** (Dograh to Clinic API, JSON over HTTP)
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `lookup_patient` | phone | patient, upcoming appointment, latest confirmed prescription |
+| `check_red_flags` | complaint text, language | is\_emergency, reason |
+| `book_appointment` | phone, name, age, language, complaint, department | doctor, date, time, token (also sends SMS) |
+| `get_prescription` | phone | prescription lines in the patient's language |
+| `ask_doctor` | phone, question, language | logged, confirmation text |
+
+**Doctor app endpoints**
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/doctors` and `GET /api/doctors/{id}/appointments?date=` | Pick doctor, list today's patients |
+| `POST /api/appointments/{id}/sessions` | **Start**: opens a consultation or prescription session; takes the browser's WebRTC offer, returns the answer |
+| `POST /api/sessions/{id}/stop` | **Stop**: closes the pipeline and saves the transcript |
+| WebRTC data channel | Server pushes live events: status, each turn's role and two texts, repeat prompts |
+| `PUT /api/appointments/{id}/prescription` | Save the written prescription |
+| `POST /api/appointments/{id}/end` | Builds the patient-language prescription, its audio and the visit summary |
+| `GET /api/doctor-questions` | Post-visit question inbox |
+| `POST /api/admin/reset` | Reseed demo data |
+
+## Local dev setup (Mac)
+
+Three local services and two public tunnels. The tunnels are needed because Twilio must reach Dograh, and a phone or tablet browser only allows the microphone on HTTPS.
+
+| Service | Local address | Public tunnel |
+| --- | --- | --- |
+| Dograh (docker compose) | UI on `localhost:3010` | Yes, for Twilio voice webhooks and media stream |
+| Clinic API (FastAPI) | `localhost:8100`; Dograh reaches it at `host.docker.internal:8100` | Only if testing from outside the Mac |
+| Doctor app (Vite PWA) | `localhost:5173` | Yes, so the tablet gets HTTPS for the mic |
+
+**Environment keys** (one `.env` at the repo root, never committed)
+
+- `SARVAM_API_KEY`, `GEMINI_API_KEY`
+- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`
+- `CLINIC_API_BASE_URL`, `DOCTOR_APP_PUBLIC_URL`, `DOGRAH_PUBLIC_URL`
+- `HOSPITAL_NAME`, `DEMO_TIMEZONE=Asia/Kolkata`
+
+**Repo layout (proposed)**: `clinic-api/`, `doctor-app/`, `dograh/` (agent flow exports and setup notes), `specs/`, `scripts/` (seed, reset, tunnel start).
+
+## Build order
+
+Nine milestones, each ending in something you can demo; they become the task list for spec-driven development.
+
+1. **M0 Accounts and keys:** Sarvam, Gemini, Twilio (upgraded from trial), ngrok or cloudflared; start Indian-number KYC in parallel.
+2. **M1 Clinic API skeleton:** schema, seed data (3 doctors, 6 departments, slots for 3 days), reset script, health check.
+3. **M2 Booking agent in Dograh:** flow with greeting, language detection, red-flag check, follow-ups, booking tool; tested by web call in Hindi and Odia. Covers FR-B1 to FR-B6.
+4. **M3 Phone and SMS:** Twilio number routed to Dograh through the tunnel; SMS confirmation (FR-B7).
+5. **M4 Doctor app shell:** pick doctor, today's list, patient card with translated complaint (FR-C1, FR-C2).
+6. **M5 Hands-free interpreter:** Pipecat pipeline over WebRTC with VAD, streaming Sarvam STT and TTS, the turn step with language check, mic mute during playback, live transcript, one Start/Stop button (FR-C3 to FR-C10). Try Gemini Live behind a switch.
+7. **M6 Prescription:** written form, explanation session reusing M5, end-of-visit generation (FR-P1 to FR-P3).
+8. **M7 Post-visit calls:** caller recognised, replay prescription, questions to the doctor inbox (FR-V1 to FR-V3).
+9. **M8 Demo hardening:** demo script, reset button, latency logging, fallback to web call.
+
+## Risks and open decisions
+
+| Risk | Fallback |
+| --- | --- |
+| Twilio Indian-number limits; callers in India dial an international number | Demo via Dograh web call; switch to Vobiz, Plivo or Exotel after KYC |
+| Twilio SMS to Indian numbers may need DLT registration or get filtered | Test on day 1 with your own number; show the SMS text in the doctor app's event log |
+| The device's own speaker leaks into its mic and gets translated again | Mute STT while TTS plays; browser echo cancellation; test on the actual tablet early |
+| A pause mid-sentence ends the turn early, or a turn gets the wrong speaker | Tune the silence threshold (start at 0.8 s); language check corrects roles; transcript shows each turn's speaker |
+| Odia speech or translation quality is weak on medical words | Demo in Hindi first; Sarvam Translate as fallback; extend the glossary |
+| Interpreter turn latency over 2.5 s | Stream TTS sentence by sentence; shorter Gemini prompt; try the Gemini Live switch |
+| Pipecat's Sarvam services or WebRTC transport differ from what this design assumes | Check versions in M5; fall back to a WebSocket with browser-side VAD |
+| Dograh webhook tools or caller-ID variables behave differently than assumed | Check the Dograh docs and repo during M2 before wiring M7 |
+
+**Decisions to confirm**
+
+- [x] D1 confirmed: hands-free session with one Start/Stop button, doctor speaks first; WhatsApp out of scope
+- [ ] D2: Pipecat pipeline in the Clinic API for the interpreter
+- [ ] D3: Sarvam + Gemini cascade by default, Gemini Live as an experiment
+- [ ] D4: Twilio for development, Indian provider for the real demo
+- [ ] D6: FastAPI + SQLite and React + Vite PWA
+- [ ] Demo languages: patient Hindi and Odia, doctor English and Kannada
+- [ ] Hackathon prompt: the submitted 80–800 word prompt must stand alone, so it is written separately from the spec and task files used with Claude Code
