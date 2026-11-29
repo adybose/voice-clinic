@@ -25,6 +25,13 @@ class Settings(BaseModel):
     gemini_live_thinking_level: str = ""
     gemini_model: str = ""
     gemini_fallback_model: str = ""
+    gemini_api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    # Blank Sarvam model/speaker settings are left out of requests, so Sarvam's defaults apply.
+    sarvam_api_base: str = "https://api.sarvam.ai"
+    sarvam_translate_model: str = ""
+    sarvam_tts_model: str = ""
+    sarvam_tts_speaker: str = ""
+    sarvam_stt_model: str = ""
 
     # Telephony
     twilio_account_sid: str = ""

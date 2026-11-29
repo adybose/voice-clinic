@@ -256,3 +256,13 @@ Nine milestones, each ending in something you can demo; they become the task lis
 
 ### Ports
 Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 55432 · Redis 56379.
+
+### Clinic API (M1, 30 Nov 2026)
+- ORM: SQLModel 0.0.50 on SQLAlchemy 2.1. This SQLModel version requires timezone-aware datetimes: every datetime is stored as UTC and read back as aware UTC. Convert to `DEMO_TIMEZONE` only for display and read-back. SQLite foreign keys are switched on per connection.
+- Extra table `departments` (the fixed six) beside the `Department` enum in `models.py`. The `sessions` table's model class is `InterpreterSession`, so it doesn't clash with the DB session.
+- Extra columns beyond the table above: `turns.stt_ms/translate_ms/tts_first_audio_ms/total_ms`, `prescriptions.patient_lang_back_en` (FR-P3 back-translation), `appointments.status` (booked, in_consultation, completed, cancelled), `doctor_questions.status` (open, answered), and `created_at`/`updated_at` on every table (`event_log` has only `created_at`). One prescription and one visit summary per appointment.
+- Seed: Dr. Ananya Rao (General Medicine, en-IN), Dr. Suresh Gowda (General Medicine, kn-IN), Dr. Meera Iyer (Paediatrics, en-IN); 16 slots a day 09:00–12:45 IST, today + 2 days, including slots already past today. Reset drops and recreates every table and empties `AUDIO_DIR`.
+- AI clients call the REST APIs directly with httpx (`ai/gemini.py`, `ai/sarvam.py`) instead of the `sarvamai` / `google-genai` SDKs; request shapes checked against the installed `sarvamai` 0.1.28 and `google-genai` 3.6.1. Gemini structured output uses `generationConfig.responseJsonSchema`. Retry policy: 429/5xx/timeout → one retry after 300 ms → fallback model; other errors (4xx, invalid JSON) skip straight to the fallback. Sarvam STT for files: `language_code=unknown` for auto-detect, returns `language_code` and `language_probability`. Sarvam TTS: `output_audio_codec` follows the file suffix (wav or mp3).
+- Script detection (`ai/lang.py`) counts words, not letters, so code-mixed speech ("मुझे BP है") still reads as Hindi; a script needs ≥ 60% of the words.
+- Live checks (`uv run pytest -m live`), 30 Nov: Gemini `gemini-3.6-flash` live JSON translation 1.85 s (first call, cold); Sarvam translate en→od 0.81 s; Sarvam TTS (bulbul, Hindi, WAV) 1.28 s; Sarvam STT (file, auto language) 0.59 s, detected `hi-IN` with probability 1.0.
+- Glossary: Sarvam translate renders "tablet" in Odia as ଟାବଲେଟ୍ while the glossary uses ବଟିକା. The Odia and Kannada glossary lists need review by a native speaker.
