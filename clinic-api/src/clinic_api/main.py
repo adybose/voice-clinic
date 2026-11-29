@@ -9,6 +9,7 @@ from sqlmodel import Session
 
 from clinic_api.config import get_settings
 from clinic_api.db import get_session, init_db
+from clinic_api.routes import admin
 
 
 @asynccontextmanager
@@ -37,6 +38,7 @@ def create_app() -> FastAPI:
         session.exec(text("SELECT 1"))
         return {"status": "ok", "db": "ok"}
 
+    app.include_router(admin.router)
     return app
 
 

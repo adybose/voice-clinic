@@ -35,8 +35,12 @@ def session(engine):
 
 
 @pytest.fixture
-def client(engine):
+def client(engine, settings):
+    from clinic_api.config import get_settings
     from clinic_api.main import app
 
+    # Never let request handlers see the real settings (they point at data/).
+    app.dependency_overrides[get_settings] = lambda: settings
     with TestClient(app) as c:
         yield c
+    app.dependency_overrides.clear()
