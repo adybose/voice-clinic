@@ -1,0 +1,43 @@
+"""FastAPI app for the Voice Clinic."""
+
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlmodel import Session
+
+from clinic_api.config import get_settings
+from clinic_api.db import get_session, init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title="Voice Clinic API", lifespan=lifespan)
+
+    origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    if settings.doctor_app_public_url:
+        origins.append(settings.doctor_app_public_url.rstrip("/"))
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_origin_regex=r"https://[a-z0-9-]+\.trycloudflare\.com",
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    def health(session: Session = Depends(get_session)) -> dict:
+        session.exec(text("SELECT 1"))
+        return {"status": "ok", "db": "ok"}
+
+    return app
+
+
+app = create_app()

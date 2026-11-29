@@ -1,0 +1,54 @@
+"""Settings from the repo-root `.env` (never committed). Values already in the
+process environment win, so tests and scripts can override any setting."""
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import BaseModel
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _env(name: str, default: str = "") -> str:
+    value = os.environ.get(name, "").strip()
+    return value or default
+
+
+class Settings(BaseModel):
+    # AI
+    sarvam_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_live_model: str = ""
+    gemini_live_fallback_model: str = ""
+    gemini_live_thinking_level: str = ""
+    gemini_model: str = ""
+    gemini_fallback_model: str = ""
+
+    # Telephony
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_phone_number: str = ""
+
+    # Clinic API and doctor app
+    clinic_api_port: int = 8100
+    doctor_app_public_url: str = ""
+    clinic_db_path: Path = REPO_ROOT / "data" / "clinic.db"
+    audio_dir: Path = REPO_ROOT / "data" / "audio"
+
+    # Demo
+    hospital_name: str = ""
+    demo_timezone: str = "Asia/Kolkata"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        fields = {name: _env(name.upper()) for name in cls.model_fields}
+        # Drop blanks so the field defaults apply.
+        return cls(**{k: v for k, v in fields.items() if v != ""})
+
+
+@lru_cache
+def get_settings() -> Settings:
+    load_dotenv(REPO_ROOT / ".env", override=False)
+    return Settings.from_env()
