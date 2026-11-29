@@ -1,0 +1,62 @@
+{
+  "name": "clinic-inbound-odia",
+  "workflow_id": 4,
+  "saved_version": "draft v2 (v1 = one-node starter, published)",
+  "model_config": "clinic-odia (Sarvam STT/TTS od-IN, gemini-3.6-flash)",
+  "source": "clinic-inbound-odia.ts",
+  "pre_call_fetch": {
+    "mode": "inbound",
+    "url": "http://host.docker.internal:8100/api/tools/pre_call"
+  },
+  "test_context_variables": {
+    "caller_number": "+91XXXXXXXXXX (set in workflow Settings for web test calls)"
+  },
+  "tools": [
+    {
+      "name": "check_red_flags_odia",
+      "tool_uuid": "9b0cfae5-992a-4ceb-ba5f-8025968cb1eb",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/check_red_flags",
+      "filler": "ଟିକେ ରୁହନ୍ତୁ।"
+    },
+    {
+      "name": "book_appointment_odia",
+      "tool_uuid": "f2407651-dd4b-45fb-ad13-f883b0252e28",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/book_appointment",
+      "filler": "ଟିକେ ରୁହନ୍ତୁ, ଆପଣଙ୍କ ନାମ ଲେଖୁଛି।"
+    },
+    {
+      "name": "get_prescription_odia",
+      "tool_uuid": "2d6b9345-252a-450e-8fb6-f58019356459",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/get_prescription",
+      "filler": "ଟିକେ ରୁହନ୍ତୁ।"
+    },
+    {
+      "name": "ask_doctor_odia",
+      "tool_uuid": "78e0735f-5e85-47a4-8db8-10b2e1b14b04",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/ask_doctor",
+      "filler": "ଟିକେ ରୁହନ୍ତୁ।"
+    }
+  ],
+  "tool_presets": {
+    "phone": "{{initial_context.caller_number}}",
+    "workflow_run_id": "{{initial_context.workflow_run_id}}"
+  },
+  "nodes": [
+    "Receptionist rules (global)",
+    "Greeting (start)",
+    "Red flag check",
+    "Details",
+    "Post-visit menu (stub until M7)",
+    "Emergency (end)",
+    "Goodbye (end)"
+  ],
+  "full_api_export": "bash scripts/export-workflow.sh 4 clinic-inbound-odia  ->  clinic-inbound-odia.api.json"
+}

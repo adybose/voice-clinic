@@ -1,0 +1,71 @@
+{
+  "name": "clinic-inbound",
+  "workflow_id": 5,
+  "saved_version": "draft v2 (v1 = one-node starter, published)",
+  "model_config": "clinic-hindi (Sarvam STT auto-detect, Sarvam TTS hi-IN, gemini-3.6-flash)",
+  "source": "clinic-inbound.ts",
+  "pre_call_fetch": {
+    "mode": "inbound",
+    "url": "http://host.docker.internal:8100/api/tools/pre_call"
+  },
+  "test_context_variables": {
+    "caller_number": "+91XXXXXXXXXX (set in workflow Settings for web test calls)"
+  },
+  "tools": [
+    {
+      "name": "check_red_flags",
+      "tool_uuid": "97f6945e-c6f5-4199-90fa-7a1c9995f9fa",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/check_red_flags",
+      "filler": "जी, एक सेकंड।"
+    },
+    {
+      "name": "book_appointment",
+      "tool_uuid": "6ce4f6e7-d9c5-4848-94e9-f0cc9e4277de",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/book_appointment",
+      "filler": "जी, एक सेकंड, आपका नंबर लगाते हैं।"
+    },
+    {
+      "name": "get_prescription",
+      "tool_uuid": "09b2858d-9ce9-4b36-a3d1-ab9e0f76e873",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/get_prescription",
+      "filler": "जी, एक सेकंड।"
+    },
+    {
+      "name": "ask_doctor",
+      "tool_uuid": "3f163500-7439-4dc4-90e1-cb51caee7f65",
+      "category": "http_api",
+      "method": "POST",
+      "url": "http://host.docker.internal:8100/api/tools/ask_doctor",
+      "filler": "जी, एक सेकंड।"
+    },
+    {
+      "name": "transfer_to_odia_agent",
+      "tool_uuid": "1a8247a5-c89e-4e44-b8f8-16a1ba0862c0",
+      "category": "transfer_agent",
+      "workflow_id": 4,
+      "greeting_mode": "introduce_and_continue",
+      "introduction": "ନମସ୍କାର, ଏବେ ମୁଁ ଆପଣଙ୍କ ସହ ଓଡ଼ିଆରେ କଥା ହେବି।",
+      "handover_message": null
+    }
+  ],
+  "tool_presets": {
+    "phone": "{{initial_context.caller_number}}",
+    "workflow_run_id": "{{initial_context.workflow_run_id}}"
+  },
+  "nodes": [
+    "Receptionist rules (global)",
+    "Greeting (start)",
+    "Red flag check",
+    "Details",
+    "Post-visit menu (stub until M7)",
+    "Emergency (end)",
+    "Goodbye (end)"
+  ],
+  "full_api_export": "bash scripts/export-workflow.sh 5 clinic-inbound  ->  clinic-inbound.api.json"
+}
