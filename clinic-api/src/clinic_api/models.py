@@ -53,6 +53,7 @@ class QuestionStatus(StrEnum):
     OPEN = "open"  # for the doctor
     ANSWERED = "answered"  # the phone line answered it from the saved prescription
     CLOSED = "closed"  # the doctor marked it done
+    REPLIED = "replied"  # the doctor replied; the patient is called and sent an SMS
 
 
 class EventKind(StrEnum):
@@ -197,6 +198,33 @@ class DoctorQuestion(Timestamped, table=True):
     status: str = QuestionStatus.OPEN
     answer_given: str | None = None  # what the phone line told the patient (status answered)
     urgent: bool | None = None  # a red flag in the question: emergency advice was given
+
+
+class ReplyStatus(StrEnum):
+    DRAFT = "draft"  # translated, waiting for the doctor's Confirm
+    CALLING = "calling"  # the outbound call was placed
+    CALLED = "called"  # the call was answered
+    NOT_REACHED = "not_reached"  # the call ended without being answered
+    CALL_FAILED = "call_failed"  # the call could not be placed
+
+
+class QuestionReply(Timestamped, table=True):
+    """The doctor's reply to a post-visit question (T7.3): reviewed, then called and SMSed."""
+
+    __tablename__ = "question_replies"
+    id: int | None = Field(default=None, primary_key=True)
+    question_id: int = Field(foreign_key="doctor_questions.id", unique=True)
+    language: str
+    text_en: str
+    text_patient: str
+    back_en: str
+    status: str = ReplyStatus.DRAFT
+    call_run_id: str | None = None
+    call_seconds: int | None = None
+    call_error: str | None = None
+    sms_status: str | None = None  # queued | sent | failed
+    confirmed_at: datetime | None = None
+    finished_at: datetime | None = None
 
 
 class EventLog(SQLModel, table=True):

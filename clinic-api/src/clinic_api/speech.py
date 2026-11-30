@@ -174,3 +174,22 @@ def answer_from_record(answer: str, lang: str) -> str:
     if speech_lang(lang) == ODIA:
         return f"ପର୍ଚ୍ଚିରେ ଲେଖା ଅଛି: {answer} ଆଉ କିଛି ପଚାରିବାକୁ ଅଛି?"
     return f"पर्ची में लिखा है: {answer} और कुछ पूछना है?"
+
+
+# --- Doctor's reply (T7.3) --------------------------------------------------------
+
+def reply_call_say(*, name: str | None, hospital: str, question: str, reply: str, lang: str) -> str:
+    """What the reply call says first: who is calling, the patient's question, the doctor's answer."""
+    if speech_lang(lang) == ODIA:
+        hello = f"ନମସ୍କାର {name} ଜୀ" if name else "ନମସ୍କାର"
+        return (f"{hello}, {hospital} ରୁ ଫୋନ କରାଯାଉଛି। ଆପଣ ଡାକ୍ତରଙ୍କୁ ପଚାରିଥିଲେ: {question} "
+                f"ଡାକ୍ତର ଏହି ଉତ୍ତର ପଠାଇଛନ୍ତି: {reply} ଆଉ ଥରେ ଶୁଣିବେ କି?")
+    hello = f"नमस्ते {name} जी" if name else "नमस्ते"
+    return (f"{hello}, {hospital} से फ़ोन है। आपने डॉक्टर से पूछा था: {question} "
+            f"डॉक्टर ने यह जवाब भेजा है: {reply} क्या आप इसे फिर से सुनना चाहते हैं?")
+
+
+def reply_sms(*, name: str | None, hospital: str, reply: str, lang: str) -> str:
+    if speech_lang(lang) == ODIA:
+        return f"{hospital}: {name + ' ଜୀ, ' if name else ''}ଆପଣଙ୍କ ପ୍ରଶ୍ନର ଡାକ୍ତରଙ୍କ ଉତ୍ତର: {reply}"
+    return f"{hospital}: {name + ' जी, ' if name else ''}आपके सवाल पर डॉक्टर का जवाब: {reply}"

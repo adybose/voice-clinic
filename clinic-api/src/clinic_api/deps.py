@@ -7,6 +7,7 @@ from fastapi import Depends
 from clinic_api.ai.gemini import GeminiClient
 from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import Settings, get_settings
+from clinic_api.dograh import DograhClient
 from clinic_api.notify.sms import SmsSender, make_sender
 
 
@@ -24,3 +25,7 @@ def get_now() -> datetime:
 
 def get_sms_sender(settings: Settings = Depends(get_settings)) -> SmsSender | None:
     return make_sender(settings)
+
+
+def get_dograh(settings: Settings = Depends(get_settings)) -> DograhClient:
+    return DograhClient(settings)

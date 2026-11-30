@@ -12,6 +12,7 @@ from pydantic import BaseModel, field_validator
 from sqlmodel import Session, select
 
 from clinic_api import booking, postvisit, speech, triage
+from clinic_api import reply as reply_flow
 from clinic_api.ai.gemini import GeminiClient
 from clinic_api.ai.lang import ENGLISH, PATIENT_LANGS, detect_script, normalise_lang
 from clinic_api.ai.sarvam import SarvamClient
@@ -457,3 +458,29 @@ async def ask_doctor(
     _log_tool(session, "ask_doctor", t0, {"phone": phone, "name": req.name, "question": req.question},
               {**out, "reason": answer.reason})
     return out
+
+
+class ReplyCallDone(BaseModel):
+    """Dograh's webhook after a reply call (values arrive rendered as text)."""
+
+    question_id: int
+    workflow_run_id: str | int | None = None
+    duration: str | float | None = None
+
+
+@router.post("/reply_call_done")
+def reply_call_done(
+    req: ReplyCallDone,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    sender: SmsSender | None = Depends(get_sms_sender),
+) -> dict:
+    try:
+        seconds = float(req.duration) if req.duration not in (None, "", "None") else 0.0
+    except (TypeError, ValueError):
+        seconds = 0.0
+    r = reply_flow.call_finished(req.question_id, seconds, settings, sender)
+    log_event(session, EventKind.CALL, {"event": "reply_call_done", "question_id": req.question_id,
+                                        "workflow_run_id": req.workflow_run_id, "seconds": seconds,
+                                        "status": r.status if r else None})
+    return {"ok": r is not None, "status": r.status if r else None, "sms_status": r.sms_status if r else None}

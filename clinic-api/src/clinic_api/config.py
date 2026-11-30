@@ -38,6 +38,13 @@ class Settings(BaseModel):
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
 
+    # Dograh (outbound reply calls, T7.3)
+    dograh_api_url: str = "http://localhost:8000"
+    dograh_api_key: str = ""
+    dograh_reply_agent_hi: str = ""  # Agent UUID of the clinic-reply agent (Hindi)
+    dograh_reply_agent_od: str = ""  # Agent UUID of the clinic-reply-odia agent
+    reply_sms_fallback_secs: float = 180  # SMS the reply if the call has not reported back by then
+
     # Clinic API and doctor app
     clinic_api_port: int = 8100
     doctor_app_public_url: str = ""
