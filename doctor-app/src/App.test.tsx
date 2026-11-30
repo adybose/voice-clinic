@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import type { DoctorProfile } from "./types";
+import type { DoctorProfile, DoctorQuestion } from "./types";
 import { ananya, dayList, detail, mockApi, roster, shetty } from "./test/fixtures";
 
 function renderAt(path: string) {
@@ -234,3 +234,62 @@ describe("appointment page", () => {
   });
 });
 
+
+describe("inbox", () => {
+  const question = (over: Partial<DoctorQuestion> = {}): DoctorQuestion => ({
+    id: 5, created_at: "2026-11-30T10:00:00+00:00", status: "open", urgent: false,
+    question_en: "Can I drink tea?", question_original: "क्या मैं चाय पी सकता हूँ?", answer_given: null,
+    patient: { name: "Aditya Bose", name_original: "आदित्य" }, appointment: { id: 1, date: "2026-11-30", token: 3 },
+    ...over,
+  });
+
+  it("lists open questions first, shows what the phone line answered, and marks done", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    let closed = false;
+    const calls = mockApi({
+      "/api/doctor-questions/count": () => ({ open: closed ? 0 : 1, urgent: 0 }),
+      "/api/doctor-questions?status=all": () => [
+        question({ status: closed ? "closed" : "open" }),
+        question({ id: 6, status: "answered", question_en: "Before or after food?", question_original: "खाने से पहले या बाद?",
+          answer_given: "खाना खाने के बाद।" }),
+      ],
+      "POST /api/doctor-questions/5/close": () => {
+        closed = true;
+        return question({ status: "closed" });
+      },
+    });
+    renderAt("/inbox");
+    expect(await screen.findByRole("heading", { name: "Questions for you (1)" })).toBeInTheDocument();
+    expect(screen.getByText("Can I drink tea?")).toBeInTheDocument();
+    expect(screen.getByText("क्या मैं चाय पी सकता हूँ?")).toBeInTheDocument();
+    expect(screen.getByText("खाना खाने के बाद।")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /1 open questions/ })).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]!);
+    expect(calls).toContain("POST /api/doctor-questions/5/close");
+    expect(await screen.findByRole("heading", { name: "Questions for you (0)" })).toBeInTheDocument();
+  });
+
+  it("flags a question with a danger sign", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({
+      "/api/doctor-questions/count": { open: 1, urgent: 1 },
+      "/api/doctor-questions?status=all": [question({ urgent: true, question_en: "Breathing trouble after the medicine" })],
+    });
+    renderAt("/inbox");
+    expect(await screen.findByText("Danger sign: emergency advice given")).toBeInTheDocument();
+  });
+
+  it("asks a logged-out visitor to log in", async () => {
+    mockApi({});
+    renderAt("/inbox");
+    expect(await screen.findByText("Log in to see your patients' questions.")).toBeInTheDocument();
+  });
+
+  it("shows the visit's questions on the appointment page", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({ "/api/appointments/1": detail, "/api/doctor-questions?appointment_id=1": [question()] });
+    renderAt("/appointment/1");
+    expect(await screen.findByRole("heading", { name: "Questions after the visit" })).toBeInTheDocument();
+    expect(screen.getByText("Can I drink tea?")).toBeInTheDocument();
+  });
+});

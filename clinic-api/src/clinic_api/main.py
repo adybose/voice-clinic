@@ -10,7 +10,7 @@ from sqlmodel import Session
 
 from clinic_api.config import get_settings
 from clinic_api.db import get_engine, get_session, init_db
-from clinic_api.routes import admin, auth, doctor, prescription, sessions, tools
+from clinic_api.routes import admin, auth, doctor, prescription, questions, sessions, tools
 
 
 log = logging.getLogger("clinic_api")
@@ -57,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(sessions.router)
     app.include_router(prescription.router)
+    app.include_router(questions.router)
     return app
 
 

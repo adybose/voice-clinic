@@ -1,7 +1,6 @@
 import type {
   AppointmentDetail, Clinic, DayList, Doctor, DoctorProfile, Gender, InterpreterTurn, LangCode, LoggedInDoctor,
-  PrescriptionItem, Roster, SavedPrescription, SessionKind, SessionStart,
-} from "./types";
+  PrescriptionItem, Roster, SavedPrescription, SessionKind, SessionStart, DoctorQuestion } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -88,6 +87,15 @@ export const api = {
     request<SavedPrescription>(`/api/appointments/${appointmentId}/end/confirm`, { method: "POST" }),
   /** Audio needs the login token, so it is fetched as a blob rather than linked. */
   audio: (url: string) => request<Blob>(url, { method: "BLOB" }),
+  questions: (opts: { status?: "open" | "answered" | "closed" | "all"; appointmentId?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (opts.status) p.set("status", opts.status);
+    if (opts.appointmentId) p.set("appointment_id", String(opts.appointmentId));
+    const qs = p.toString();
+    return request<DoctorQuestion[]>(`/api/doctor-questions${qs ? `?${qs}` : ""}`);
+  },
+  questionCount: () => request<{ open: number; urgent: number }>("/api/doctor-questions/count"),
+  closeQuestion: (id: number) => request<DoctorQuestion>(`/api/doctor-questions/${id}/close`, { method: "POST" }),
   stopSession: (sessionId: number) =>
     request<{ session_id: number; ended_at: string; turns: InterpreterTurn[] }>(`/api/sessions/${sessionId}/stop`, {
       method: "POST",

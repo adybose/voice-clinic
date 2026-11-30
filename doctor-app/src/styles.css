@@ -886,3 +886,58 @@ textarea {
 .review audio {
   width: 100%;
 }
+
+/* Inbox (post-visit questions) */
+.avatar {
+  position: relative;
+}
+
+.avatar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 20px;
+  text-align: center;
+}
+
+.questions {
+  display: grid;
+  gap: 12px;
+}
+
+.question {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.question-urgent {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.question-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.question-en {
+  margin: 0;
+  font-weight: 600;
+}
+
+.question p {
+  margin: 0;
+}

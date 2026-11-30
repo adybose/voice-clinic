@@ -147,3 +147,17 @@ export interface SavedPrescription {
   summary_patient_lang: string | null;
   finalised_at: string | null;
 }
+
+
+/** A question from the post-visit phone line (doctor inbox). */
+export interface DoctorQuestion {
+  id: number;
+  created_at: string;
+  status: "open" | "answered" | "closed";
+  urgent: boolean;
+  question_en: string | null;
+  question_original: string;
+  answer_given: string | null;
+  patient: { name: string; name_original: string | null };
+  appointment: { id: number; date: string; token: number };
+}

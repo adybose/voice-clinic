@@ -6,9 +6,10 @@ import Bilingual from "../components/Bilingual";
 import EndVisit from "../components/EndVisit";
 import EventLog from "../components/EventLog";
 import PrescriptionForm from "../components/PrescriptionForm";
+import QuestionList from "../components/QuestionList";
 import SessionControls from "../components/SessionControls";
 import { langLabel } from "../lang";
-import type { AppointmentDetail, Doctor, LangCode, SavedPrescription } from "../types";
+import type { AppointmentDetail, Doctor, DoctorQuestion, LangCode, SavedPrescription } from "../types";
 
 type State =
   | { kind: "loading" }
@@ -24,6 +25,16 @@ export default function AppointmentDetailPage() {
   const [tick, setTick] = useState(0);
   const [patientLang, setPatientLang] = useState<LangCode | null>(null);
   const [rx, setRx] = useState<SavedPrescription | null>(null);
+  const [questions, setQuestions] = useState<DoctorQuestion[]>([]);
+
+  useEffect(() => {
+    if (state.kind !== "ok") return;
+    let live = true;
+    api.questions({ appointmentId: state.a.id }).then((q) => live && setQuestions(q)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [state]);
 
   useEffect(() => {
     if (!ready) return;
@@ -149,6 +160,12 @@ export default function AppointmentDetailPage() {
       )}
       <PrescriptionForm appointmentId={a.id} saved={rx} onSaved={setRx} />
       <EndVisit appointmentId={a.id} rx={rx} patientLang={plang} onChange={setRx} />
+      {questions.length > 0 && (
+        <section className="panel" aria-labelledby="questions-h">
+          <h2 id="questions-h">Questions after the visit</h2>
+          <QuestionList questions={questions} showPatient={false} />
+        </section>
+      )}
       <EventLog events={a.events} />
     </main>
   );

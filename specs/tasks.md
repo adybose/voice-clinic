@@ -39,7 +39,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 - [x] **T6.3 End visit:** `POST /api/appointments/{id}/end` builds the plain-words patient-language prescription (Gemini, glossary, respectful form), its audio (Sarvam TTS), an English back-translation for the doctor, and the visit summary in both languages; the doctor confirms before finishing. FR-P3. **Check:** tests with mocked AI; manual check of the Hindi text. *Done 30 Nov 2026: the user ran write → explain → end → confirm live; the Hindi patient text reads well; the ~20 s End-visit wait is accepted for the demo.*
 
 ## M7 Post-visit calls
-- [ ] **T7.1** Complete the `clinic-inbound` post-visit branch: greet by name, menu (hear prescription, ask a question, book), `get_prescription` read-back, `ask_doctor` logging; answer only from saved data. Export the workflow JSON again. FR-V1..V3.
+- [x] **T7.1** Complete the `clinic-inbound` post-visit branch: greet by name, menu (hear prescription, ask a question, book), `get_prescription` read-back, `ask_doctor` logging; answer only from saved data. Export the workflow JSON again. FR-V1..V3. *Done 30 Nov 2026: Clinic API tools + drafts v4 of workflows 5 and 4 (publish in the Dograh UI, then re-run the export).* 
 - [ ] **T7.2** Doctor inbox for post-visit questions in the doctor app. **Check [HUMAN]:** call again after a finished visit and hear the prescription in Hindi.
 
 ## M8 Demo hardening

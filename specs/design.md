@@ -504,4 +504,11 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
   - `next = emergency` goes to the Emergency node without speaking; that node's text is the same as `EMERGENCY_SAY`.
   - The tools were updated in place: optional `name`, ask_doctor timeout 9 s, plus a delayed waiting line after 3.5 s.
   - Expected time: the red-flag check (~1.2 s) plus the answer call (~1.5 s), about 3 s. Not yet measured on a live call.
+- **Doctor inbox (T7.2):**
+  - API: `GET /api/doctor-questions?status=open|answered|closed|all&appointment_id=`, `GET /api/doctor-questions/count` (`{open, urgent}`), `POST /api/doctor-questions/{id}/close`. Only the doctor whose slot the question's appointment is in can see or close it; urgent questions come first. Questions with no appointment (an unknown caller) are not shown to any doctor yet.
+  - App:
+    - `/inbox` lists open questions (with a "Mark done" button), then a collapsed list of answered and done ones showing what the phone line told the patient;
+    - the avatar carries an open-count badge, refreshed every minute and after a close;
+    - the profile menu has an "Inbox (n)" item;
+    - the appointment page shows that visit's questions.
 
