@@ -197,3 +197,14 @@ async def test_backfill_fills_english_fields_once(engine, settings, ai):
         assert a.complaint_en == "Stomach pain for 3 days, with fever"  # recomputed, no appended text
         assert d.email and verify_password("1234", d.password_hash) and d.languages
     assert await backfill(engine, settings, ai["gemini"], ai["sarvam"]) == {"doctors": 0, "patients": 0, "appointments": 0}
+
+
+def test_login_without_backfill_logs_a_hint(api, engine, caplog):
+    with Session(engine) as s:
+        for d in s.exec(select(Doctor)).all():
+            d.password_hash = None
+            s.add(d)
+        s.commit()
+    r = api.post("/api/auth/login", json={"email": SHETTY, "password": "1234"})
+    assert r.status_code == 401
+    assert "clinic_api.backfill" in caplog.text

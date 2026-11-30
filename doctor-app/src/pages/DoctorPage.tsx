@@ -45,7 +45,15 @@ export default function DoctorPage() {
             <dt>Specialty</dt>
             <dd>{p.department}</dd>
             <dt>Languages</dt>
-            <dd>{p.languages.join(", ")} <span className="muted">· interpreter: {langLabel(p.language)}</span></dd>
+            <dd>
+              {p.languages.length > 0 ? (
+                <>
+                  {p.languages.join(", ")} <span className="muted">· interpreter: {langLabel(p.language)}</span>
+                </>
+              ) : (
+                langLabel(p.language)
+              )}
+            </dd>
             <dt>Email</dt>
             <dd>{p.email ? <a href={`mailto:${p.email}`}>{p.email}</a> : "—"}</dd>
             <dt>Mobile</dt>

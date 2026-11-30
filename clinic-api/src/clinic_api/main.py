@@ -1,5 +1,6 @@
 """FastAPI app for the Voice Clinic."""
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -8,13 +9,21 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from clinic_api.config import get_settings
-from clinic_api.db import get_session, init_db
+from clinic_api.db import get_engine, get_session, init_db
 from clinic_api.routes import admin, auth, doctor, tools
+
+
+log = logging.getLogger("clinic_api")
+NO_LOGIN_HINT = "Doctors have no login yet: run `uv run python -m clinic_api.backfill` in clinic-api/."
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    from clinic_api.backfill import doctors_without_login
+
+    if doctors_without_login(get_engine()):
+        log.warning(NO_LOGIN_HINT)
     yield
 
 

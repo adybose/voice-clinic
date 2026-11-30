@@ -10,6 +10,7 @@ Safe to run more than once: rows that already have the English fields are skippe
 """
 
 import asyncio
+import sys
 
 from sqlmodel import Session, select
 
@@ -79,9 +80,22 @@ async def backfill(engine, settings: Settings, gemini, sarvam) -> dict[str, int]
 
 def main() -> None:
     settings = get_settings()
+    if not settings.doctor_demo_password:
+        sys.exit("DOCTOR_DEMO_PASSWORD is not set in the repo-root .env (see .env.example). Nothing was changed.")
+    print(f"Database: {settings.clinic_db_path}")
     init_db()  # creates new tables and adds missing columns
     counts = asyncio.run(backfill(get_engine(), settings, GeminiClient(settings), SarvamClient(settings)))
-    print(", ".join(f"{k} updated: {v}" for k, v in counts.items()))
+    for name, n in counts.items():
+        print(f"  {name} updated: {n}")
+    missing = doctors_without_login(get_engine())
+    if missing:
+        sys.exit(f"Still without a login: {', '.join(missing)}")
+    print("Done. Reload the doctor app; every doctor can log in with DOCTOR_DEMO_PASSWORD.")
+
+
+def doctors_without_login(engine) -> list[str]:
+    with Session(engine) as session:
+        return [d.name for d in session.exec(select(Doctor)).all() if not (d.email and d.password_hash)]
 
 
 if __name__ == "__main__":
