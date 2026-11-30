@@ -20,30 +20,22 @@ export function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function formatDay(iso: string): string {
+export function formatDay(iso: string, opts: Intl.DateTimeFormatOptions = {}): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", {
     weekday: "short",
     day: "numeric",
     month: "short",
     timeZone: "UTC",
+    ...opts,
   });
 }
 
-const STORAGE_KEY = "voice-clinic.doctor";
-
-export function rememberDoctor(id: number): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, String(id));
-  } catch {
-    // private mode or blocked storage: the picker simply shows again
-  }
-}
-
-export function rememberedDoctor(): number | null {
-  try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return v ? Number(v) : null;
-  } catch {
-    return null;
-  }
+export function initials(name: string): string {
+  return name
+    .replace(/^Dr\.?\s+/i, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
 }

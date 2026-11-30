@@ -1,17 +1,24 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "./auth";
+import LoginModal from "./components/LoginModal";
+import TopBar from "./components/TopBar";
 import AppointmentDetailPage from "./pages/AppointmentDetail";
-import AppointmentList from "./pages/AppointmentList";
-import DoctorPicker from "./pages/DoctorPicker";
+import DoctorPage from "./pages/DoctorPage";
+import Landing from "./pages/Landing";
 
 export default function App() {
   return (
-    <div className="app">
-      <Routes>
-        <Route path="/" element={<DoctorPicker />} />
-        <Route path="/doctor/:doctorId" element={<AppointmentList />} />
-        <Route path="/appointment/:appointmentId" element={<AppointmentDetailPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </div>
+    <AuthProvider>
+      <TopBar />
+      <div className="app">
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/doctor/:doctorId" element={<DoctorPage />} />
+          <Route path="/appointment/:appointmentId" element={<AppointmentDetailPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
+      <LoginModal />
+    </AuthProvider>
   );
 }

@@ -5,6 +5,42 @@ export interface Doctor {
   name: string;
   department: string;
   language: LangCode;
+  languages: string[];
+}
+
+export interface DoctorProfile extends Doctor {
+  email: string | null;
+  mobile: string | null;
+}
+
+export interface LoggedInDoctor extends Doctor {
+  email: string | null;
+}
+
+export interface Clinic {
+  hospital_name: string;
+  timezone: string;
+  today: string;
+  now: string;
+}
+
+export interface RosterDoctor extends Doctor {
+  hours: string;
+  booked: number;
+  free: number;
+}
+
+export interface Roster {
+  date: string;
+  departments: string[];
+  doctors: RosterDoctor[];
+}
+
+export interface PatientRef {
+  name: string | null;
+  name_original: string | null;
+  age: number | null;
+  language: LangCode;
 }
 
 export interface AppointmentSummary {
@@ -14,14 +50,15 @@ export interface AppointmentSummary {
   time: string;
   status: string;
   department: string;
-  patient: { name: string | null; age: number | null; language: LangCode };
-  complaint_en: string | null;
-  complaint_original: string;
+  patient: PatientRef;
+  complaint_en?: string | null;
+  complaint_original?: string;
 }
 
 export interface DayList {
   doctor: Doctor;
   date: string;
+  can_open: boolean;
   appointments: AppointmentSummary[];
 }
 
@@ -33,8 +70,12 @@ export interface ClinicEvent {
 }
 
 export interface AppointmentDetail extends AppointmentSummary {
+  complaint_en: string | null;
+  complaint_original: string;
   since_when: string | null;
+  since_when_en: string | null;
   current_medicines: string | null;
+  current_medicines_en: string | null;
   phone_masked: string;
   doctor: Doctor;
   language_pair: { doctor: LangCode; patient: LangCode };

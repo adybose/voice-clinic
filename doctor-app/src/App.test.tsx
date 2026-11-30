@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { day, detail, doctors, mockApi, shettyTomorrow } from "./test/fixtures";
+import type { DoctorProfile } from "./types";
+import { ananya, dayList, detail, mockApi, roster, shetty } from "./test/fixtures";
 
 function renderAt(path: string) {
   return render(
@@ -15,88 +16,175 @@ function renderAt(path: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("doctor picker", () => {
-  it("lists doctors and opens the chosen doctor's day, remembering the choice", async () => {
-    mockApi({ "/api/doctors": doctors, "/api/doctors/7/appointments": day("2026-11-30", []) });
+const shettyDay = {
+  "/api/doctors/7": shetty,
+  "/api/doctors/7/appointments": dayList("2026-11-30", false, []),
+  "/api/doctors/7/appointments?date=2026-12-01": (auth: DoctorProfile | null) => dayList("2026-12-01", auth?.id === 7),
+};
+
+async function logIn(email: string) {
+  await userEvent.click(await screen.findByRole("button", { name: "Provider Login" }));
+  const dialog = screen.getByRole("dialog", { name: "Provider login" });
+  await userEvent.type(within(dialog).getByLabelText("Email"), email);
+  await userEvent.type(within(dialog).getByLabelText("Password"), "1234");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Log in" }));
+}
+
+describe("landing", () => {
+  it("shows the hospital, clock and today's roster, filtered by department", async () => {
+    mockApi({ "/api/roster": roster });
+    renderAt("/");
+    expect(await screen.findByRole("link", { name: "City General Hospital" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Today's roster" })).toBeInTheDocument();
+    expect(await screen.findAllByRole("button", { name: /^Dr\./ })).toHaveLength(3);
+    expect(document.querySelector(".clock")).not.toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "ENT" }));
+    const cards = screen.getAllByRole("button", { name: /^Dr\./ });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toHaveTextContent("Dr. Vikram Shetty");
+    expect(cards[0]).toHaveTextContent("English, Kannada");
+    expect(cards[0]).toHaveTextContent("1 patient");
+
+    await userEvent.click(screen.getByRole("button", { name: "Gynaecology" }));
+    expect(screen.getByText("No doctors on duty in Gynaecology today.")).toBeInTheDocument();
+  });
+
+  it("opens a doctor's page with profile details", async () => {
+    mockApi({ "/api/roster": roster, ...shettyDay });
     renderAt("/");
     await userEvent.click(await screen.findByRole("button", { name: /Dr. Vikram Shetty/ }));
-    expect(await screen.findByText("No patients booked for this day.")).toBeInTheDocument();
-    expect(localStorage.getItem("voice-clinic.doctor")).toBe("7");
-  });
-
-  it("shows the Kannada doctor's language", async () => {
-    mockApi({ "/api/doctors": doctors });
-    renderAt("/");
-    expect(await screen.findByRole("button", { name: /Dr. Suresh Gowda.*Kannada/ })).toBeInTheDocument();
-  });
-
-  it("shows a retry when the server is down", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network"); }));
-    renderAt("/");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Cannot reach the clinic server");
+    const profile = await screen.findByRole("region", { name: "Profile" });
+    expect(within(profile).getByText("ENT")).toBeInTheDocument();
+    expect(within(profile).getByRole("link", { name: shetty.email! })).toHaveAttribute("href", `mailto:${shetty.email}`);
+    expect(within(profile).getByText("+91 90000 00007")).toBeInTheDocument();
+    expect(screen.queryByText("Change doctor")).not.toBeInTheDocument();
   });
 });
 
-describe("appointment list", () => {
-  it("switches to tomorrow and shows token, name, age, language and English complaint", async () => {
-    const calls = mockApi({
-      "/api/doctors/7/appointments": day("2026-11-30", []),
-      "/api/doctors/7/appointments?date=2026-12-01": shettyTomorrow,
-    });
+describe("login", () => {
+  it("rejects a wrong password", async () => {
+    mockApi({ "/api/roster": roster });
+    renderAt("/");
+    await userEvent.click(await screen.findByRole("button", { name: "Provider Login" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Email"), shetty.email!);
+    await userEvent.type(within(dialog).getByLabelText("Password"), "0000");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Log in" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Email or password is not correct.");
+  });
+
+  it("logs in to the doctor's page, shows the profile menu, and logs out", async () => {
+    mockApi({ "/api/roster": roster, ...shettyDay });
+    renderAt("/");
+    await logIn(shetty.email!);
+
+    expect(await screen.findByRole("heading", { name: "Dr. Vikram Shetty" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Provider Login" })).not.toBeInTheDocument();
+    const avatar = screen.getByRole("button", { name: "Dr. Vikram Shetty menu" });
+    expect(avatar).toHaveTextContent("VS");
+
+    await userEvent.click(avatar);
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Profile" })).toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Logout" }));
+    expect(await screen.findByRole("heading", { name: "Today's roster" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Provider Login" })).toBeInTheDocument();
+    expect(localStorage.getItem("voice-clinic.token")).toBeNull();
+  });
+});
+
+describe("doctor page", () => {
+  it("logged out: rows are disabled and complaints hidden", async () => {
+    mockApi(shettyDay);
     renderAt("/doctor/7");
     await screen.findByText("No patients booked for this day.");
     await userEvent.click(screen.getByRole("button", { name: /Tomorrow/ }));
-
     const rows = await screen.findAllByRole("button", { name: /Token/ });
     expect(rows).toHaveLength(2);
-    const first = within(rows[0]);
-    expect(first.getByLabelText("Token 1")).toHaveTextContent("1");
-    expect(first.getByText("आदित्य बोस")).toBeInTheDocument();
-    expect(first.getByText(", 35 y")).toBeInTheDocument();
-    expect(first.getByText(/Hindi/)).toBeInTheDocument();
-    expect(first.getByText("Sore throat since morning.")).toBeInTheDocument();
-    expect(within(rows[1]).getByText(/Odia/)).toBeInTheDocument();
-    expect(calls).toContain("/api/doctors/7/appointments?date=2026-12-01");
+    rows.forEach((r) => expect(r).toBeDisabled());
+    expect(within(rows[0]!).getByText("Aditya Bose")).toBeInTheDocument();
+    expect(screen.queryByText("Sore throat.")).not.toBeInTheDocument();
+    expect(screen.getByText("Log in as Dr. Vikram Shetty to open appointments.")).toBeInTheDocument();
+  });
+
+  it("another doctor cannot open them", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-ananya");
+    mockApi(shettyDay);
+    renderAt("/doctor/7");
+    await screen.findByText("No patients booked for this day.");
+    await userEvent.click(screen.getByRole("button", { name: /Tomorrow/ }));
+    const rows = await screen.findAllByRole("button", { name: /Token/ });
+    expect(rows[0]).toBeDisabled();
+    expect(screen.getByText(/You are logged in as Dr. Ananya Rao/)).toBeInTheDocument();
+    expect(ananya.id).toBe(1);
+  });
+
+  it("the owner sees complaints and opens the appointment", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({ ...shettyDay, "/api/appointments/1": detail });
+    renderAt("/doctor/7");
+    await screen.findByText("No patients booked for this day.");
+    await userEvent.click(screen.getByRole("button", { name: /Tomorrow/ }));
+    const rows = await screen.findAllByRole("button", { name: /Token/ });
+    expect(rows[0]).toBeEnabled();
+    expect(within(rows[0]!).getByText("Sore throat.")).toBeInTheDocument();
+    await userEvent.click(rows[0]!);
+    expect(await screen.findByRole("heading", { name: /Aditya Bose/ })).toBeInTheDocument();
   });
 });
 
-describe("appointment detail", () => {
-  it("shows the complaint, language pair with override, and the SMS fallback text", async () => {
-    mockApi({ "/api/appointments/2": detail });
-    renderAt("/appointment/2");
+describe("appointment page", () => {
+  it("shows the English name and English details with the patient's own words", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({ "/api/appointments/1": detail });
+    renderAt("/appointment/1");
 
-    expect(await screen.findByText("Throat pain.")).toBeInTheDocument();
-    expect(screen.getByText("ଗଳା ବିନ୍ଧୁଛି")).toBeInTheDocument();
-    expect(screen.getByText(/phone ••••9337/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Aditya Bose, 35 y/ })).toBeInTheDocument();
+    expect(screen.getByText("आदित्य बोस")).toBeInTheDocument();
+    expect(screen.queryByText("Dr. Vikram Shetty")).not.toBeInTheDocument();
+    for (const [en, orig] of [
+      ["Sore throat.", "गले में दर्द है"],
+      ["Since morning.", "सुबह से।"],
+      ["No, only gargled.", "नहीं, बस गार्गिल किए थे।"],
+    ]) {
+      expect(screen.getByText(en!)).toBeInTheDocument();
+      expect(screen.getByText(orig!)).toHaveAttribute("lang", "hi-IN");
+    }
 
     const select = screen.getByRole("combobox", { name: /Patient speaks/ });
+    await userEvent.selectOptions(select, "od-IN");
     expect(select).toHaveValue("od-IN");
-    await userEvent.selectOptions(select, "hi-IN");
-    expect(select).toHaveValue("hi-IN");
-    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
-
     const log = screen.getByRole("region", { name: "Event log" });
     expect(within(log).getByText(/Not delivered: Twilio error 21608/)).toBeInTheDocument();
-    expect(within(log).getByText("City General Hospital: Ruby Bose ଜୀ, ଟୋକନ ନମ୍ବର 2।")).toBeInTheDocument();
-    expect(within(log).getByText(/book_appointment/)).toBeInTheDocument();
+  });
+
+  it("is locked without a login and fetches no patient data", async () => {
+    const calls = mockApi({ "/api/appointments/1/owner": { doctor: shetty } });
+    renderAt("/appointment/1");
+    expect(await screen.findByText(/This appointment belongs to/)).toHaveTextContent("Dr. Vikram Shetty");
+    expect(calls).not.toContain("GET /api/appointments/1");
+    expect(screen.getAllByRole("button", { name: "Provider Login" }).length).toBeGreaterThan(0);
+  });
+
+  it("is locked for another doctor", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-ananya");
+    mockApi({
+      "/api/appointments/1": { status: 403, body: { detail: "This appointment belongs to another doctor." } },
+      "/api/appointments/1/owner": { doctor: shetty },
+    });
+    renderAt("/appointment/1");
+    expect(await screen.findByText(/You are logged in as Dr. Ananya Rao/)).toBeInTheDocument();
   });
 
   it("adds and removes prescription rows", async () => {
-    mockApi({ "/api/appointments/2": detail });
-    renderAt("/appointment/2");
-    await screen.findByText("Throat pain.");
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({ "/api/appointments/1": detail });
+    renderAt("/appointment/1");
+    await screen.findByText("Sore throat.");
     await userEvent.click(screen.getByRole("button", { name: "Add medicine" }));
-    expect(screen.getByRole("group", { name: "Medicine 2" })).toBeInTheDocument();
-    await userEvent.type(screen.getAllByRole("textbox", { name: "Medicine" })[1], "Paracetamol");
+    await userEvent.type(screen.getAllByRole("textbox", { name: "Medicine" })[1]!, "Paracetamol");
     await userEvent.click(screen.getByRole("button", { name: "Remove medicine 1" }));
-    expect(screen.queryByRole("group", { name: "Medicine 2" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Medicine" })).toHaveValue("Paracetamol");
-    expect(screen.getByRole("button", { name: "Save prescription" })).toBeDisabled();
-  });
-
-  it("shows an error for an unknown appointment", async () => {
-    mockApi({});
-    renderAt("/appointment/99");
-    expect(await screen.findByRole("alert")).toHaveTextContent("not found");
   });
 });

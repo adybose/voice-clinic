@@ -1,64 +1,133 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api } from "../api";
+import { useNavigate, useParams } from "react-router-dom";
+import { api, ApiError } from "../api";
+import { useAuth } from "../auth";
+import Bilingual from "../components/Bilingual";
 import EventLog from "../components/EventLog";
 import PrescriptionForm from "../components/PrescriptionForm";
 import SessionControls from "../components/SessionControls";
 import { langLabel } from "../lang";
-import type { LangCode } from "../types";
-import { useAsync } from "../useAsync";
+import type { AppointmentDetail, Doctor, LangCode } from "../types";
+
+type State =
+  | { kind: "loading" }
+  | { kind: "ok"; a: AppointmentDetail }
+  | { kind: "locked"; owner: Doctor | null }
+  | { kind: "error"; message: string };
 
 export default function AppointmentDetailPage() {
   const id = Number(useParams().appointmentId);
-  const { data: a, error, loading, reload } = useAsync(() => api.appointment(id), [id]);
+  const navigate = useNavigate();
+  const { token, ready, doctor: me, openLogin } = useAuth();
+  const [state, setState] = useState<State>({ kind: "loading" });
+  const [tick, setTick] = useState(0);
   const [patientLang, setPatientLang] = useState<LangCode | null>(null);
 
   useEffect(() => {
-    if (a) setPatientLang(a.language_pair.patient);
-  }, [a]);
+    if (!ready) return;
+    let live = true;
+    const locked = () =>
+      api
+        .appointmentOwner(id)
+        .then((o) => live && setState({ kind: "locked", owner: o.doctor }))
+        .catch((e: Error) => live && setState({ kind: "error", message: e.message }));
+    setState({ kind: "loading" });
+    if (!token) {
+      locked(); // no patient data is requested without a login
+    } else {
+      api
+        .appointment(id)
+        .then((a) => {
+          if (!live) return;
+          setState({ kind: "ok", a });
+          setPatientLang(a.language_pair.patient);
+        })
+        .catch((e: ApiError) => {
+          if (!live) return;
+          if (e.status === 401 || e.status === 403) locked();
+          else setState({ kind: "error", message: e.message });
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [id, token, ready, tick]);
 
-  if (loading && !a) return <main className="page"><p className="muted">Loading…</p></main>;
-  if (error || !a)
+  if (state.kind === "loading") return <main className="page"><p className="muted">Loading…</p></main>;
+  if (state.kind === "error")
     return (
       <main className="page">
         <div className="error" role="alert">
-          {error ?? "Not found"} <button onClick={reload}>Try again</button>
+          {state.message} <button onClick={() => setTick((t) => t + 1)}>Try again</button>
         </div>
-        <Link to="/">Back</Link>
       </main>
     );
+  if (state.kind === "locked") {
+    const owner = state.owner;
+    return (
+      <main className="page">
+        <header className="title-row">
+          <button className="back-btn" aria-label="Back" onClick={() => navigate(owner ? `/doctor/${owner.id}` : "/")}>
+            ←
+          </button>
+          <h1>Appointment</h1>
+        </header>
+        <section className="panel locked">
+          <p>
+            This appointment belongs to <strong>{owner?.name ?? "another doctor"}</strong>.{" "}
+            {me ? `You are logged in as ${me.name}.` : `Log in as ${owner?.name ?? "the doctor"} to open it.`}
+          </p>
+          {!me && (
+            <button className="primary" onClick={openLogin}>
+              Provider Login
+            </button>
+          )}
+        </section>
+      </main>
+    );
+  }
 
+  const a = state.a;
+  const plang = a.patient.language;
   return (
     <main className="page">
-      <header className="page-head">
-        <div>
-          <Link className="back" to={`/doctor/${a.doctor.id}`}>
-            ← {a.doctor.name}
-          </Link>
+      <header className="title-row">
+        <button className="back-btn" aria-label="Back" onClick={() => navigate(`/doctor/${a.doctor.id}`)}>
+          ←
+        </button>
+        <div className="title-block">
           <h1>
             <span className="token token-lg">{a.token}</span> {a.patient.name ?? "Unnamed"}
             {a.patient.age != null && <span className="muted">, {a.patient.age} y</span>}
           </h1>
+          {a.patient.name_original && a.patient.name_original !== a.patient.name && (
+            <p className="muted name-original" lang={plang}>
+              {a.patient.name_original}
+            </p>
+          )}
           <p className="muted">
-            {a.date} · {a.time} · {a.department} · {langLabel(a.patient.language)} · phone {a.phone_masked}
+            {a.date} · {a.time} · {a.department} · {langLabel(plang)} · phone {a.phone_masked}
           </p>
         </div>
-        <div className="head-actions">
-          <button onClick={reload}>Refresh</button>
-        </div>
+        <button className="refresh" onClick={() => setTick((t) => t + 1)}>
+          Refresh
+        </button>
       </header>
 
       <section className="panel">
         <h2>Complaint</h2>
-        <p className="lead">{a.complaint_en ?? "English translation not available."}</p>
-        <p className="original" lang={a.patient.language}>
-          {a.complaint_original}
+        <p className="lead">
+          <Bilingual en={a.complaint_en} original={a.complaint_original} lang={plang} />
         </p>
         <dl className="facts">
           <dt>Since</dt>
-          <dd lang={a.patient.language}>{a.since_when ?? "—"}</dd>
+          <dd>
+            <Bilingual en={a.since_when_en} original={a.since_when} lang={plang} />
+          </dd>
           <dt>Current medicines</dt>
-          <dd lang={a.patient.language}>{a.current_medicines ?? "—"}</dd>
+          <dd>
+            <Bilingual en={a.current_medicines_en} original={a.current_medicines} lang={plang} />
+          </dd>
         </dl>
       </section>
 
