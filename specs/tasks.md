@@ -36,7 +36,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 ## M6 Prescription
 - [x] **T6.1 Form + save:** `PUT /api/appointments/{id}/prescription` with items (medicine, dose, timing, food relation, duration), advice, follow-up date. FR-P1.
 - [x] **T6.2 Explanation session** reuses M5 with kind `prescription`. FR-P2.
-- [ ] **T6.3 End visit:** `POST /api/appointments/{id}/end` builds the plain-words patient-language prescription (Gemini, glossary, respectful form), its audio (Sarvam TTS), an English back-translation for the doctor, and the visit summary in both languages; the doctor confirms before finishing. FR-P3. **Check:** tests with mocked AI; manual check of the Hindi text.
+- [x] **T6.3 End visit:** `POST /api/appointments/{id}/end` builds the plain-words patient-language prescription (Gemini, glossary, respectful form), its audio (Sarvam TTS), an English back-translation for the doctor, and the visit summary in both languages; the doctor confirms before finishing. FR-P3. **Check:** tests with mocked AI; manual check of the Hindi text. *Done 30 Nov 2026: the user ran write → explain → end → confirm live; the Hindi patient text reads well; the ~20 s End-visit wait is accepted for the demo.*
 
 ## M7 Post-visit calls
 - [ ] **T7.1** Complete the `clinic-inbound` post-visit branch: greet by name, menu (hear prescription, ask a question, book), `get_prescription` read-back, `ask_doctor` logging; answer only from saved data. Export the workflow JSON again. FR-V1..V3.
