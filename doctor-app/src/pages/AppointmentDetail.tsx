@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import Bilingual from "../components/Bilingual";
+import EndVisit from "../components/EndVisit";
 import EventLog from "../components/EventLog";
 import PrescriptionForm from "../components/PrescriptionForm";
 import SessionControls from "../components/SessionControls";
@@ -147,6 +148,7 @@ export default function AppointmentDetailPage() {
         />
       )}
       <PrescriptionForm appointmentId={a.id} saved={rx} onSaved={setRx} />
+      <EndVisit appointmentId={a.id} rx={rx} patientLang={plang} onChange={setRx} />
       <EventLog events={a.events} />
     </main>
   );

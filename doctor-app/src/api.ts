@@ -27,7 +27,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers });
+    res = await fetch(path, { ...init, method: init.method === "BLOB" ? "GET" : init.method, headers });
   } catch {
     throw new ApiError(0, "Cannot reach the clinic server. Is it running?");
   }
@@ -42,6 +42,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, detail || `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
+  if (init.method === "BLOB") return (await res.blob()) as T;
   return (await res.json()) as T;
 }
 
@@ -81,6 +82,12 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  endVisit: (appointmentId: number) =>
+    request<SavedPrescription & { warning: string | null }>(`/api/appointments/${appointmentId}/end`, { method: "POST" }),
+  confirmEnd: (appointmentId: number) =>
+    request<SavedPrescription>(`/api/appointments/${appointmentId}/end/confirm`, { method: "POST" }),
+  /** Audio needs the login token, so it is fetched as a blob rather than linked. */
+  audio: (url: string) => request<Blob>(url, { method: "BLOB" }),
   stopSession: (sessionId: number) =>
     request<{ session_id: number; ended_at: string; turns: InterpreterTurn[] }>(`/api/sessions/${sessionId}/stop`, {
       method: "POST",

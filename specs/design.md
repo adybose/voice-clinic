@@ -403,3 +403,23 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 
 **T5.4 status:** median at the target (2.51 s), so "most turns ≤ 2.5 s" is borderline.
 
+### Prescription (M6, 30 Nov 2026)
+- **T6.1:** `GET` and `PUT /api/appointments/{id}/prescription` (owning doctor only).
+  - Validation: 1–10 items, each with a medicine; trimmed and length-limited fields; the follow-up date not in the past.
+  - Saving clears any generated patient version, so a stale one can't be confirmed. 409 once the visit has ended.
+  - Status: `draft` (saved), `ready` (patient version made, under review), `final` (confirmed).
+- **T6.2:** sessions with `kind=prescription` need a saved prescription (409 otherwise). `SessionInfo.prescription_lines` (`rx.prescription_lines`, e.g. "Paracetamol 500 mg: 1 tablet, night, after food, 5 days") goes to the translator as background ("The doctor is explaining this written prescription: … for understanding only"), so names and doses come out consistently. The app has a Consultation | Explain prescription switch and keeps earlier session transcripts, labelled.
+- **T6.3, in two steps** (deviation from the single `POST /end` in the task list: the doctor must review before anything is final):
+  - `POST /api/appointments/{id}/end` builds the patient version (`visit.py`, `GEMINI_MODEL`, non-live) and stores it as `ready`:
+    1. Plain-words prescription from **only** the saved lines, with the patient's name, the follow-up as `speech.date_phrase`, the full glossary, the respectful form and no English words. It is rejected (503) if not in the patient's script.
+    2. An **independent** back-translation that sees only the patient text.
+    3. A summary in both languages from the English complaint, the session transcripts (English side of each turn) and the prescription lines, with "Do not add any diagnosis, advice, warning or reassurance that the doctor did not say".
+    4. Audio: Sarvam TTS in the doctor's-gender voice, split at line ends to stay under 2500 characters and joined, saved as `AUDIO_DIR/rx-{id}.wav` (removed on reset) and served owner-only at `GET /api/appointments/{id}/prescription/audio`. The app fetches it with the token as a blob.
+    - A Gemini failure → 503 with nothing saved. A TTS failure → `ready` text without audio, plus a warning.
+  - `POST /api/appointments/{id}/end/confirm` (status must be `ready`) sets `finalised_at` and `Appointment.status = completed`. From then on the phone line's `get_prescription` reads it.
+- **Live check** (scratch DB, Aditya, 3 medicines + advice + follow-up):
+  - `/end` took 20.4 s (the full Flash model with default thinking). Hindi text: one line per medicine, numbers as words, respectful form.
+  - The back-translation matched the doctor's lines one for one.
+  - The summary came from the real consultation transcript.
+  - Audio 34.1 s; confirm → final; the phone tool found it.
+

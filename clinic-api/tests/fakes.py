@@ -44,6 +44,18 @@ class FakeSarvam:
         self.calls.append((text, source, target))
         return f"EN[{text}]"
 
+    async def tts(self, text, language, *, codec="wav", speaker=None):
+        import io
+        import wave
+        self.calls.append(("tts", text, language, speaker))
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            w.writeframes(b"\x00\x00" * 2205)  # 0.1 s of silence
+        return buf.getvalue()
+
     async def transliterate(self, text, source, target="en-IN"):
         self.calls.append((text, source, target))
         return f"translit {text}"

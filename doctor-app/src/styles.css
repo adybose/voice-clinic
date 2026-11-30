@@ -853,3 +853,36 @@ textarea {
   font-size: 1rem;
   margin: 12px 0 8px;
 }
+
+.review h3 {
+  font-size: 1rem;
+  margin: 16px 0 6px;
+}
+
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.plain-list {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.pre {
+  white-space: pre-line;
+  margin: 0;
+}
+
+.patient-text {
+  font-size: 1.1rem;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.review audio {
+  width: 100%;
+}
