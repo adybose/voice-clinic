@@ -389,3 +389,17 @@ Decisions:
 
 Translation is now 0.84–1.02 s. The paused sentence split into two complete instructions at both settings. Default: `INTERPRETER_VAD_STOP_SECS=0.6`.
 
+**Real session 7** (VAD 0.6 s, 28 relayed turns): median total 2.51 s, 14 of 28 ≤ 2.5 s, max 3.35 s, STT avg 464 ms, translate avg 1266 ms.
+
+The user reported a few early cut-offs, all at mid-sentence pauses ("You take this for" | "5 days.", "…complete the course and." | "Take rest."). The 0.8 s sessions split sentences too.
+
+**Decision:** keep 0.6 s and hold *unfinished* sentences instead of lengthening the pause for every turn.
+- A transcript is held when it has no sentence-ending punctuation (Sarvam punctuates finished sentences) or ends on a connector (and/to/for/the…, और/कि/के/में…, ଆଉ/କିନ୍ତୁ…).
+- It is joined with the next utterance within `INTERPRETER_HOLD_SECS` (2.5 s), or relayed alone after that.
+- An unfinished piece the translator is unsure about is skipped quietly, never answered with "please repeat".
+- Pipecat's smart-turn model (intonation-based end of turn) was not adopted: a bigger integration with unverified Hindi/Odia support. Revisit if holding isn't enough.
+
+**Follow-up e2e run** (after the change; network slower that run): 2567 / 2933 / 4002 / 3258 ms. STT 0.39–1.42 s and translate 1.05–1.76 s show that service variance, not the pipeline, now decides whether a turn makes 2.5 s.
+
+**T5.4 status:** median at the target (2.51 s), so "most turns ≤ 2.5 s" is borderline.
+

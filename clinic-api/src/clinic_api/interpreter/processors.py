@@ -98,9 +98,20 @@ SaveTurn = Callable[[TurnRecord], int]
 
 
 SENTENCE_END = (".", "?", "!", "।", "॥")
-HOLD_WORDS = 2  # a turn of at most this many words with no sentence end is held for the next one
-HOLD_SECS = 4.0
+SHORT_WORDS = 2  # an unclear utterance this short is skipped quietly, not answered with "please repeat"
+HOLD_SECS = 2.5
 CONTEXT_TURNS = 4
+
+# A sentence ending on one of these words was cut off by a pause ("...the course and.").
+CONNECTORS = {
+    # English
+    "and", "or", "but", "so", "because", "for", "to", "with", "of", "the", "a", "an", "your", "my", "this",
+    "that", "then", "if", "when", "also",
+    # Hindi
+    "और", "या", "लेकिन", "तो", "कि", "क्योंकि", "के", "की", "का", "में", "से", "को", "भी", "फिर",
+    # Odia
+    "ଆଉ", "କିମ୍ବା", "କିନ୍ତୁ", "ତେବେ", "ଯେ",
+}
 
 
 def word_count(text: str) -> int:
@@ -111,19 +122,25 @@ def has_letters(text: str) -> bool:
     return any(ch.isalpha() for ch in text)
 
 
-def is_fragment(text: str) -> bool:
-    """'And', 'Okay, so': a pause cut the sentence; wait for the rest."""
-    return word_count(text) <= HOLD_WORDS and not text.rstrip().endswith(SENTENCE_END)
+def is_unfinished(text: str) -> bool:
+    """A pause cut the sentence: no sentence-ending punctuation (Sarvam punctuates
+    finished sentences), or it ends on a connector ('...the course and.')."""
+    stripped = text.rstrip()
+    if not stripped.endswith(SENTENCE_END):
+        return True
+    words = stripped.rstrip(".?!।॥ ").split()
+    return bool(words) and words[-1].strip(",;:\"'").lower() in CONNECTORS
 
 
 class TurnRouter(FrameProcessor):
     """Relays each utterance: who spoke, translate (with recent context), speak it
     to the listener in the speaker's voice, save it, and tell the app.
 
-    Noise without letters is dropped. A short fragment without a sentence end is
-    held up to HOLD_SECS and joined with the next utterance. A short utterance the
-    translator is unsure about is skipped quietly; longer unclear ones get a
-    "please repeat" in the speaker's language (FR-C9)."""
+    Noise without letters is dropped. An unfinished sentence (no sentence end, or
+    ending on a connector) is held up to the hold window and joined with the next
+    utterance; if nothing follows it is relayed as it is. A short or unfinished
+    utterance the translator is unsure about is skipped quietly; longer, finished
+    unclear ones get a "please repeat" in the speaker's language (FR-C9)."""
 
     def __init__(self, state: TurnState, translate, save_turn: SaveTurn, stop_secs: float,
                  clock: Callable[[], float] = now, voices: dict[str, str | None] | None = None,
@@ -177,10 +194,10 @@ class TurnRouter(FrameProcessor):
             if self._clock() - held_at <= self._hold_secs:
                 text = f"{held_text} {text}"
                 language = language or held_lang
-        if is_fragment(text):
+        if is_unfinished(text):
             self._held = (text, language, vad_stop, self._clock())
             self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
-            logger.debug(f"holding fragment {text!r}")
+            logger.debug(f"holding unfinished sentence {text!r}")
             return
         await self._relay(text, language, vad_stop)
 
@@ -195,9 +212,9 @@ class TurnRouter(FrameProcessor):
         self._flush_task = None
         if held is not None:
             text, language, vad_stop, _ = held
-            await self._relay(text, language, vad_stop)
+            await self._relay(text, language, vad_stop, unfinished=True)
 
-    async def _relay(self, text: str, language: str | None, vad_stop: float) -> None:
+    async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False) -> None:
         stt_ms = int((self._clock() - vad_stop) * 1000)
         decision = self.state.decide(text, language)
         await self._status("translating")
@@ -205,7 +222,7 @@ class TurnRouter(FrameProcessor):
             text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
             self._genders.get(decision.role),
         )
-        skipped = result.unsure and word_count(text) <= HOLD_WORDS
+        skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS)
         if skipped:
             result.reason = result.reason or "too short to translate"
         else:

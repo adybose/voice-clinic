@@ -518,3 +518,41 @@ async def test_router_passes_the_speakers_gender():
                         genders={"doctor": "female", "patient": "male"})
     await run_test(router, frames_to_send=[T("Hello there."), T("मुझे दर्द है।", Language.HI_IN)])
     assert got == [("doctor", "female"), ("patient", "male")]
+
+
+@pytest.mark.parametrize("text,unfinished", [
+    ("You take this for", True),
+    ("You can complete the course and.", True),
+    ("मुझे दवा कब लेनी है और", True),
+    ("Okay, so", True),
+    ("And this is another medicine and", True),
+    ("You can.", False),
+    ("Take rest.", False),
+    ("दिन में दो बार।", False),
+    ("Twice a day.", False),
+    ("Where is your pain?", False),
+])
+def test_is_unfinished(text, unfinished):
+    from clinic_api.interpreter.processors import is_unfinished
+    assert is_unfinished(text) is unfinished
+
+
+async def test_cut_sentence_is_joined_into_one_turn():
+    from pipecat.tests.utils import SleepFrame
+
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, lambda text: ok("इसे पाँच दिन तक लीजिए।"),
+                                    [T("You take this for"), SleepFrame(sleep=0.1), T("5 days.")], hold_secs=1)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["You take this for 5 days."]
+    assert speaks(down) == ["इसे पाँच दिन तक लीजिए।"]
+
+
+async def test_unfinished_piece_nobody_completes_is_relayed_but_never_answered_with_repeat():
+    from pipecat.tests.utils import SleepFrame
+
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, Translation("", True, "cut off", "gemini", 600),
+                                    [T("You can complete the course and."), SleepFrame(sleep=0.2)], hold_secs=0.05)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["You can complete the course and."]
+    assert speaks(down) == []  # no "please repeat"
+    assert turns(down)[0]["skipped"] is True

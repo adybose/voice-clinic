@@ -46,6 +46,7 @@ class Settings(BaseModel):
 
     # Interpreter (M5)
     interpreter_vad_stop_secs: float = 0.6  # silence that ends an utterance (T5.4: 0.6 measured best)
+    interpreter_hold_secs: float = 2.5  # how long an unfinished sentence waits to be joined with the next words
     interpreter_stt_model: str = ""  # blank = Pipecat's default streaming model (saaras:v4)
     webrtc_ice_servers: str = ""  # comma-separated STUN/TURN URLs; blank works on the same Wi-Fi
     interpreter_voice_female: str = ""  # Sarvam bulbul voice for women's words; blank = Sarvam default
