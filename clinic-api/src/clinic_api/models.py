@@ -50,8 +50,9 @@ class RoleSource(StrEnum):
 
 
 class QuestionStatus(StrEnum):
-    OPEN = "open"
-    ANSWERED = "answered"
+    OPEN = "open"  # for the doctor
+    ANSWERED = "answered"  # the phone line answered it from the saved prescription
+    CLOSED = "closed"  # the doctor marked it done
 
 
 class EventKind(StrEnum):
@@ -194,6 +195,8 @@ class DoctorQuestion(Timestamped, table=True):
     question_original: str
     question_en: str | None = None
     status: str = QuestionStatus.OPEN
+    answer_given: str | None = None  # what the phone line told the patient (status answered)
+    urgent: bool | None = None  # a red flag in the question: emergency advice was given
 
 
 class EventLog(SQLModel, table=True):

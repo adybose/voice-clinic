@@ -323,7 +323,9 @@ def test_ask_doctor(api, engine):
     with Session(engine) as s:
         q = s.exec(select(DoctorQuestion)).one()
         assert q.appointment_id == out["appointment_id"]
-        assert q.question_en == "EN[क्या मैं चाय पी सकता हूँ?]" and q.status == "open"
+        # English from the red-flag check that runs on every question (fake: the GM triage text)
+        assert q.question_en == "Stomach pain for 3 days, with fever" and q.status == "open"
+        assert r["answered"] is False and r["next"] == "continue"  # no saved prescription to answer from
 
 
 def test_ask_doctor_unknown_caller_creates_patient(api, engine):
@@ -436,3 +438,112 @@ def test_ask_doctor_for_a_named_family_member(api, engine):
         q = s.exec(select(DoctorQuestion)).one()
         assert q.appointment_id == mum["appointment_id"]
         assert s.get(Patient, q.patient_id).name == "Ruby"
+
+
+
+# --- M7: post-visit line -------------------------------------------------------
+
+def finalise(engine, appointment_id, text="रात को खाना खाने के बाद एक गोली, पाँच दिन।", items=None):
+    from clinic_api.models import VisitSummary
+    with Session(engine) as s:
+        s.add(Prescription(appointment_id=appointment_id, finalised_at=NOW, patient_lang_text=text,
+                           items=items or [{"medicine": "Paracetamol 500 mg", "dose": "1 tablet", "timing": "night",
+                                            "food_relation": "after food", "duration": "5 days"}]))
+        s.add(VisitSummary(appointment_id=appointment_id, summary_en="Throat pain; paracetamol at night.",
+                           summary_patient_lang="गले में दर्द; रात को दवा।"))
+        s.commit()
+
+
+def answering(answer):
+    """Fake Gemini: triage for the red-flag check, `answer` for the post-visit answer call."""
+    def data(prompt):
+        if "The patient's question" in prompt:
+            return answer
+        return gm(prompt)
+    return data
+
+
+def test_greeting_for_new_known_and_post_visit_callers(api, engine):
+    ctx = precall(api, PHONE)
+    assert ctx["greeting_say"].startswith("नमस्ते, Test Hospital में आपका स्वागत है।")
+    assert ctx["greeting_say"].endswith("बताइए, आपको क्या तकलीफ़ है?")
+    out = book(api)
+    assert precall(api, PHONE)["greeting_say"].startswith("नमस्ते रमेश जी, Test Hospital")
+    finalise(engine, out["appointment_id"])
+    ctx = precall(api, PHONE)
+    assert ctx["rx_patient_name"] == "रमेश"
+    assert "आपकी दवा की पर्ची हमारे पास है।" in ctx["greeting_say"]
+    assert ctx["greeting_say"].endswith("या नया नंबर लगवाना है?")
+
+
+def test_household_greeting_names_whose_prescription(api, engine):
+    book(api, name="Aditya", age=35)
+    mum = book(api, name="Ruby", age=60, complaint="घुटने में दर्द")
+    finalise(engine, mum["appointment_id"])
+    ctx = precall(api, PHONE)
+    assert ctx["greeting_say"].startswith("नमस्ते, ") and "Ruby जी की दवा की पर्ची हमारे पास है।" in ctx["greeting_say"]
+
+
+def test_read_back_names_the_patient_on_a_shared_phone_and_asks_whose(api, engine):
+    me = book(api, name="Aditya", age=35)
+    mum = book(api, name="Ruby", age=60, complaint="घुटने में दर्द")
+    finalise(engine, mum["appointment_id"], "रूबी जी, घुटने के लिए एक गोली।")
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["found"] is True and r["say"].startswith("Ruby जी के लिए डॉक्टर ने यह लिखा है।")
+    finalise(engine, me["appointment_id"])
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["needs_name"] is True and r["say"] == "किसकी पर्ची सुननी है? Aditya, Ruby, किसकी?"
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE, "name": "आदित्य"}).json()
+    assert r["found"] is True and r["say"].endswith("पाँच दिन।")
+
+
+def test_single_person_read_back_has_no_name(api, engine):
+    finalise(engine, book(api)["appointment_id"])
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["say"].startswith("डॉक्टर ने आपके लिए यह लिखा है।")
+
+
+def test_question_answered_from_the_prescription(api, engine, ai):
+    finalise(engine, book(api)["appointment_id"])
+    ai["gemini"].data = answering({"answerable": True, "answer": "रात को खाना खाने के बाद लीजिए।"})
+    r = api.post("/api/tools/ask_doctor", json={"phone": PHONE, "question": "गोली खाने से पहले या बाद?"}).json()
+    assert r["answered"] is True and r["next"] == "continue"
+    assert r["say"] == "पर्ची में लिखा है: रात को खाना खाने के बाद लीजिए। और कुछ पूछना है?"
+    prompt = [c for c in ai["gemini"].calls if "The patient's question" in c[0]][0]
+    assert "Paracetamol 500 mg" in prompt[0] and "Throat pain" in prompt[0]  # only the saved record
+    with Session(engine) as s:
+        q = s.exec(select(DoctorQuestion)).one()
+        assert (q.status, q.answer_given) == ("answered", "रात को खाना खाने के बाद लीजिए।")
+
+
+@pytest.mark.parametrize("answer", [
+    {"answerable": False, "answer": ""},
+    {"answerable": True, "answer": "Take it after food."},  # not in the patient's language
+])
+def test_question_not_in_the_prescription_goes_to_the_doctor(api, engine, ai, answer):
+    finalise(engine, book(api)["appointment_id"])
+    ai["gemini"].data = answering(answer)
+    r = api.post("/api/tools/ask_doctor", json={"phone": PHONE, "question": "क्या मैं चाय पी सकता हूँ?"}).json()
+    assert r["answered"] is False and r["say"].startswith("आपका सवाल डॉक्टर के पास भेज दिया है।")
+    with Session(engine) as s:
+        q = s.exec(select(DoctorQuestion)).one()
+        assert (q.status, q.answer_given) == ("open", None)
+
+
+def test_question_with_a_red_flag_gets_emergency_advice(api, engine, ai):
+    finalise(engine, book(api)["appointment_id"])
+    ai["gemini"].data = answering({"answerable": True, "answer": "रात को।"})
+    r = api.post("/api/tools/ask_doctor", json={"phone": PHONE, "question": "दवा के बाद सांस लेने में तकलीफ़ हो रही है"}).json()
+    assert r["next"] == "emergency" and "108" in r["say"] and r["answered"] is False
+    assert not [c for c in ai["gemini"].calls if "The patient's question" in c[0]]  # never answered
+    with Session(engine) as s:
+        q = s.exec(select(DoctorQuestion)).one()
+        assert q.urgent is True and q.status == "open"
+    assert events(engine, "emergency")
+
+
+def test_question_when_gemini_is_down_goes_to_the_doctor(api, engine, ai):
+    finalise(engine, book(api)["appointment_id"])
+    ai["gemini"].fail = True
+    r = api.post("/api/tools/ask_doctor", json={"phone": PHONE, "question": "गोली कब लेनी है?"}).json()
+    assert r["answered"] is False and r["logged"] is True

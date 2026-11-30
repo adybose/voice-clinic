@@ -135,3 +135,42 @@ def booking_sms(
     if lang == ODIA:
         return f"{hospital}: {person}, ଟୋକନ ନମ୍ବର {token}। {doc}, {day}, {pod} {hhmm}। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
     return f"{hospital}: {person}, टोकन नंबर {token}। {doc}, {day}, {pod} {hhmm}। पंद्रह मिनट पहले आइए।"
+
+
+# --- Post-visit line (M7) -----------------------------------------------------
+# The phone agent's greeting comes from here (pre-call), so the caller is greeted by
+# name and offered the menu without the model composing anything.
+RECORDING_NOTICE = "यह कॉल रिकॉर्ड हो सकती है, और आपकी जानकारी सिर्फ़ आपके इलाज के लिए इस्तेमाल होगी।"
+
+
+def greeting_say(*, status: str, hospital: str, caller_name: str | None, rx_name: str | None) -> str:
+    """Hindi greeting (the first agent speaks Hindi; Odia callers are handed over)."""
+    hello = f"नमस्ते {caller_name} जी" if caller_name else "नमस्ते"
+    if status != "post_visit":
+        return f"{hello}, {hospital} में आपका स्वागत है। {RECORDING_NOTICE} बताइए, आपको क्या तकलीफ़ है?"
+    whose = "आपकी" if not rx_name or rx_name == caller_name else f"{rx_name} जी की"
+    return (f"{hello}, {hospital} में आपका स्वागत है। {RECORDING_NOTICE} {whose} दवा की पर्ची हमारे पास है। "
+            "क्या आप पर्ची फिर से सुनना चाहते हैं, डॉक्टर से कुछ पूछना चाहते हैं, या नया नंबर लगवाना है?")
+
+
+def prescription_intro(name: str | None, lang: str) -> str:
+    """'रूबी जी के लिए डॉक्टर ने यह लिखा है।'"""
+    if not name:
+        return PRESCRIPTION_INTRO[speech_lang(lang)]
+    if speech_lang(lang) == ODIA:
+        return f"{name} ଜୀଙ୍କ ପାଇଁ ଡାକ୍ତର ଏହା ଲେଖିଛନ୍ତି।"
+    return f"{name} जी के लिए डॉक्टर ने यह लिखा है।"
+
+
+def whose_prescription(names: list[str], lang: str) -> str:
+    listed = ", ".join(names)
+    if speech_lang(lang) == ODIA:
+        return f"କାହାର ପର୍ଚ୍ଚି ଶୁଣିବେ? {listed}, କାହାର?"
+    return f"किसकी पर्ची सुननी है? {listed}, किसकी?"
+
+
+def answer_from_record(answer: str, lang: str) -> str:
+    """An answer the phone line found in the saved prescription, said as such."""
+    if speech_lang(lang) == ODIA:
+        return f"ପର୍ଚ୍ଚିରେ ଲେଖା ଅଛି: {answer} ଆଉ କିଛି ପଚାରିବାକୁ ଅଛି?"
+    return f"पर्ची में लिखा है: {answer} और कुछ पूछना है?"

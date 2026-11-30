@@ -9,9 +9,9 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from pydantic import BaseModel, field_validator
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from clinic_api import booking, speech, triage
+from clinic_api import booking, postvisit, speech, triage
 from clinic_api.ai.gemini import GeminiClient
 from clinic_api.ai.lang import ENGLISH, PATIENT_LANGS, detect_script, normalise_lang
 from clinic_api.ai.sarvam import SarvamClient
@@ -20,7 +20,7 @@ from clinic_api.db import get_session
 from clinic_api.english import english_details
 from clinic_api.deps import get_gemini, get_now, get_sarvam, get_sms_sender
 from clinic_api.events import log_event
-from clinic_api.models import Appointment, DoctorQuestion, EventKind, Patient
+from clinic_api.models import Appointment, DoctorQuestion, EventKind, Patient, QuestionStatus, VisitSummary
 from clinic_api.notify.sms import SmsSender, deliver_sms, queue_booking_sms
 from clinic_api.phone import normalise_phone
 
@@ -176,6 +176,8 @@ def pre_call(
         "patient_age": "",
         "patient_language": "",
         "upcoming_say": "",
+        "rx_patient_name": "",
+        "greeting_say": "",
     }
     try:
         phone = normalise_phone(raw)
@@ -194,6 +196,12 @@ def pre_call(
         if len(found.patients) == 1:
             p = found.patients[0]
             context.update(patient_name=p.name or "", patient_age=str(p.age) if p.age is not None else "")
+        if found.prescription is not None:
+            owner = found.by_id(_appointment_patient(session, found.prescription.appointment_id) or -1)
+            context["rx_patient_name"] = (owner.name or "") if owner else ""
+    context["greeting_say"] = speech.greeting_say(
+        status=context["caller_status"], hospital=context["hospital_name"],
+        caller_name=context["patient_name"] or None, rx_name=context["rx_patient_name"] or None)
     log_event(
         session,
         EventKind.CALL,
@@ -358,25 +366,32 @@ def get_prescription(
     req: PrescriptionRequest,
     session: Session = Depends(get_session),
 ) -> dict:
-    """Latest finalised prescription of the named household member, or of anyone
-    on this phone when no name is given (M7 refines the dialogue)."""
+    """Latest finalised prescription of the named household member. Without a name: the
+    only one with a prescription, or ask whose when several on the phone have one."""
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
     patients = booking.household_patients(session, phone)
     named = booking.match_patient(patients, req.name) if req.name else None
-    ids = [named.id] if named else ([] if req.name else [p.id for p in patients])
-    rx = booking.latest_prescription(session, ids)
-    owner = next((p for p in patients if rx and p.id == _appointment_patient(session, rx.appointment_id)), None)
-    lang = speech.speech_lang((owner or named or (patients[-1] if patients else None) or Patient(phone="")).language)
+    with_rx = [p for p in patients if booking.latest_prescription(session, [p.id]) is not None]
+    lang = speech.speech_lang((named or (patients[-1] if patients else None) or Patient(phone="")).language)
+    if not req.name and len(with_rx) > 1:
+        out = {"found": False, "needs_name": True, "say": speech.whose_prescription([p.name or "?" for p in with_rx], lang)}
+        _log_tool(session, "get_prescription", t0, {"phone": phone, "name": req.name}, {"found": False, "needs_name": True})
+        return out
+    owner = named if req.name else (with_rx[0] if with_rx else None)
+    rx = booking.latest_prescription(session, [owner.id]) if owner else None
+    if owner is not None:
+        lang = speech.speech_lang(owner.language)
     if rx is None or not rx.patient_lang_text:
         out = {"found": False, "say": speech.NO_PRESCRIPTION_SAY[lang]}
     else:
+        name = owner.name if len(patients) > 1 else None  # name the person only on a shared phone
         out = {
             "found": True,
             "appointment_id": rx.appointment_id,
-            "patient_name": owner.name if owner else None,
+            "patient_name": owner.name,
             "follow_up_date": rx.follow_up_date.isoformat() if rx.follow_up_date else None,
-            "say": f"{speech.PRESCRIPTION_INTRO[lang]} {rx.patient_lang_text}",
+            "say": f"{speech.prescription_intro(name, lang)} {rx.patient_lang_text}",
         }
     _log_tool(session, "get_prescription", t0, {"phone": phone, "name": req.name}, {"found": out["found"]})
     return out
@@ -391,8 +406,11 @@ def _appointment_patient(session: Session, appointment_id: int) -> int | None:
 async def ask_doctor(
     req: AskRequest,
     session: Session = Depends(get_session),
+    gemini: GeminiClient = Depends(get_gemini),
     sarvam: SarvamClient = Depends(get_sarvam),
 ) -> dict:
+    """A post-visit question (FR-V3): red flags first; answered only from the saved
+    prescription and summary; anything else goes to the doctor's inbox."""
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
     patients = booking.household_patients(session, phone)
@@ -401,18 +419,41 @@ async def ask_doctor(
     if patient is None and (req.name or not patients):
         patient = booking.upsert_patient(session, phone, name=req.name, age=None, language=lang)
     ids = [patient.id] if patient else [p.id for p in patients]
+    rx = booking.latest_prescription(session, ids)
     latest = booking.latest_appointment(session, ids)
-    if patient is None:  # unnamed question on a shared phone: attach to the latest visit's patient
-        patient = next((p for p in patients if latest and p.id == latest.patient_id), patients[-1])
+    if patient is None:  # unnamed question on a shared phone: the patient of the latest prescription or visit
+        about = rx.appointment_id if rx else (latest.id if latest else None)
+        pid = _appointment_patient(session, about) if about else None
+        patient = next((p for p in patients if p.id == pid), patients[-1])
+    spoken = speech.speech_lang(lang)
+
+    check = await triage.classify(req.question, lang, gemini, sarvam)
     question = DoctorQuestion(
         patient_id=patient.id,
-        appointment_id=latest.id if latest else None,
+        appointment_id=rx.appointment_id if rx else (latest.id if latest else None),
         question_original=req.question,
-        question_en=await triage.translate_or_none(req.question, lang, sarvam) if lang != ENGLISH else req.question,
+        question_en=check.complaint_en or (req.question if lang == ENGLISH else None),
     )
+    answer = postvisit.Answer(None, "no saved prescription")
+    if check.is_emergency:
+        question.urgent = True
+        say, nxt = speech.EMERGENCY_SAY[spoken], "emergency"
+    else:
+        if rx is not None:
+            summary = session.exec(select(VisitSummary).where(VisitSummary.appointment_id == rx.appointment_id)).first()
+            answer = await postvisit.answer_from_record(req.question, spoken, rx, summary, gemini)
+        if answer.text:
+            question.status, question.answer_given = QuestionStatus.ANSWERED, answer.text
+            say, nxt = speech.answer_from_record(answer.text, spoken), "continue"
+        else:
+            say, nxt = speech.QUESTION_LOGGED_SAY[spoken], "continue"
     session.add(question)
     session.commit()
     session.refresh(question)
-    out = {"logged": True, "question_id": question.id, "say": speech.QUESTION_LOGGED_SAY[speech.speech_lang(lang)]}
-    _log_tool(session, "ask_doctor", t0, {"phone": phone, "name": req.name, "question": req.question}, out)
+    out = {"logged": True, "answered": bool(answer.text), "question_id": question.id, "next": nxt, "say": say}
+    if check.is_emergency:
+        log_event(session, EventKind.EMERGENCY, {"question": req.question, "language": lang, "reason": check.reason,
+                                                 "source": check.source, "workflow_run_id": req.workflow_run_id})
+    _log_tool(session, "ask_doctor", t0, {"phone": phone, "name": req.name, "question": req.question},
+              {**out, "reason": answer.reason})
     return out
