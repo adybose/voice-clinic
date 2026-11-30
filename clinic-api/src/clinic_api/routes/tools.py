@@ -17,6 +17,7 @@ from clinic_api.ai.lang import ENGLISH, PATIENT_LANGS, detect_script, normalise_
 from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import Settings, get_settings
 from clinic_api.db import get_session
+from clinic_api.english import english_details
 from clinic_api.deps import get_gemini, get_now, get_sarvam, get_sms_sender
 from clinic_api.events import log_event
 from clinic_api.models import Appointment, DoctorQuestion, EventKind, Patient
@@ -268,10 +269,9 @@ async def book_appointment(
     today = speech.local_dt(now, settings.demo_timezone).date()
 
     # Red flags always win over booking, even if the agent skipped the check.
-    result, since_en, meds_en = await asyncio.gather(
+    result, english = await asyncio.gather(
         triage.classify(req.complaint, lang, gemini, sarvam),
-        triage.translate_or_none(req.since_when, lang, sarvam),
-        triage.translate_or_none(req.current_medicines, lang, sarvam),
+        english_details(req.name, req.since_when, req.current_medicines, lang, gemini, sarvam),
     )
     if result.is_emergency:
         out = {"booked": False, "is_emergency": True, "reason": result.reason, "say": speech.EMERGENCY_SAY[say_lang]}
@@ -280,7 +280,9 @@ async def book_appointment(
         _log_tool(session, "book_appointment", t0, req.model_dump(), out)
         return out
 
-    patient = booking.upsert_patient(session, phone, name=req.name, age=req.age, language=lang)
+    patient = booking.upsert_patient(
+        session, phone, name=req.name, age=req.age, language=lang, name_en=english.name_en
+    )
     department = booking.booking_department(result.department, req.age)
     # "Already booked" only for this patient in this department: another family
     # member, or the same person with a different problem, gets a new visit.
@@ -300,18 +302,16 @@ async def book_appointment(
         return out
 
     slot, doctor = claimed
-    complaint_en = result.complaint_en
-    extras = [f"Since: {_sentence(since_en)}" if since_en else "", f"Current medicines: {_sentence(meds_en)}" if meds_en else ""]
-    if complaint_en and any(extras):
-        complaint_en = " ".join([_sentence(complaint_en), *[e for e in extras if e]])
     appt = Appointment(
         patient_id=patient.id,
         slot_id=slot.id,
         token=booking.next_token(session, doctor.id, slot.start_at, settings.demo_timezone),
         complaint_original=req.complaint,
-        complaint_en=complaint_en,
+        complaint_en=result.complaint_en,
         since_when=req.since_when,
         current_medicines=req.current_medicines,
+        since_when_en=english.since_when_en,
+        current_medicines_en=english.current_medicines_en,
         language=lang,
         department=department,
     )
@@ -323,11 +323,6 @@ async def book_appointment(
     out = _booking_out(booking.Upcoming(appt, slot, doctor), patient, req.name, lang, settings, today, already=False)
     _log_tool(session, "book_appointment", t0, req.model_dump(), {**out, "triage_source": result.source})
     return out
-
-
-def _sentence(text: str) -> str:
-    """Exactly one full stop at the end."""
-    return text.strip().rstrip(".।") + "."
 
 
 def _booking_out(

@@ -12,6 +12,7 @@ def settings(tmp_path) -> Settings:
         clinic_db_path=tmp_path / "clinic.db",
         audio_dir=tmp_path / "audio",
         hospital_name="Test Hospital",
+        doctor_demo_password="1234",
         demo_timezone="Asia/Kolkata",
         sarvam_api_key="test-sarvam",
         gemini_api_key="test-gemini",

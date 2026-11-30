@@ -102,7 +102,7 @@ def test_keywords_not_fooled_by_substrings():
 def test_check_and_booking_share_one_model_call(api, ai):
     api.post("/api/tools/check_red_flags", json={"complaint": STOMACH, "language": "hi-IN"})
     book(api)
-    assert len(ai["gemini"].calls) == 1
+    assert len(ai["gemini"].triage_calls) == 1
 
 
 # --- booking -----------------------------------------------------------------
@@ -120,12 +120,12 @@ def test_normal_booking(api, engine, ai):
     with Session(engine) as s:
         appt = s.exec(select(Appointment)).one()
         assert appt.complaint_original == STOMACH
-        assert appt.complaint_en.startswith("Stomach pain for 3 days, with fever.")
-        assert appt.complaint_en == "Stomach pain for 3 days, with fever. Since: EN[3 दिन]. Current medicines: EN[कोई नहीं]."
+        assert appt.complaint_en == "Stomach pain for 3 days, with fever"
+        assert (appt.since_when_en, appt.current_medicines_en) == ("EN:3 दिन", "EN:कोई नहीं")
         assert (appt.since_when, appt.language) == ("3 दिन", "hi-IN")
         assert s.get(Slot, appt.slot_id).status == "booked"
         p = s.exec(select(Patient)).one()
-        assert (p.phone, p.name, p.age, p.language) == (PHONE, "रमेश", 34, "hi-IN")
+        assert (p.phone, p.name, p.age, p.language, p.name_en) == (PHONE, "रमेश", 34, "hi-IN", "EN:रमेश")
 
     sms = events(engine, "sms")
     assert len(sms) == 1 and sms[0]["status"] == "sent" and sms[0]["to"] == PHONE
@@ -192,17 +192,13 @@ def test_repeat_caller_with_a_different_problem_gets_a_new_visit(api, engine, ai
         assert len(s.exec(select(Appointment)).all()) == 2
 
 
-def test_complaint_text_has_single_full_stops(api, engine, ai):
-    async def translate(text, source, target, **kw):
-        return {"दो दिन से।": "For two days.", "पैरासिटामोल लिया था।": "I had taken Paracetamol."}[text]
-    ai["sarvam"].translate = translate
-    ai["gemini"].data = lambda p: {"is_emergency": False, "reason": "", "department": "ENT",
-                                   "complaint_en": "I have a sore throat."}
-    book(api, complaint="मुझे गले में दर्द है।", since_when="दो दिन से।", current_medicines="पैरासिटामोल लिया था।")
+def test_english_details_skip_latin_names(api, engine):
+    book(api, name="Aditya Bose", since_when=None, current_medicines=None)
     with Session(engine) as s:
-        assert s.exec(select(Appointment)).one().complaint_en == (
-            "I have a sore throat. Since: For two days. Current medicines: I had taken Paracetamol."
-        )
+        p = s.exec(select(Patient)).one()
+        appt = s.exec(select(Appointment)).one()
+        assert p.name_en == "Aditya Bose"
+        assert (appt.since_when_en, appt.current_medicines_en) == (None, None)
 
 
 def test_no_slots(api, engine, ai):
@@ -232,7 +228,10 @@ def test_model_outage_falls_back_to_general_medicine(api, engine, ai):
     out = book(api, complaint="कान में दर्द है")
     assert out["booked"] is True and out["department"] == "General Medicine"
     with Session(engine) as s:
-        assert s.exec(select(Appointment)).one().complaint_en.startswith("EN[कान में दर्द है].")
+        appt = s.exec(select(Appointment)).one()
+        assert appt.complaint_en == "EN[कान में दर्द है]"  # Sarvam fallback
+        assert (appt.since_when_en, appt.current_medicines_en) == ("EN[3 दिन]", "EN[कोई नहीं]")
+        assert s.exec(select(Patient)).one().name_en == "Translit रमेश"
 
 
 def test_model_outage_still_catches_keyword_emergency(api, ai):

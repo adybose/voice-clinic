@@ -81,6 +81,7 @@ class Patient(Timestamped, table=True):
     # phone + name_key (see names.py).
     phone: str = Field(index=True)
     name: str | None = None
+    name_en: str | None = None  # Latin letters, for the doctor app
     name_key: str = Field(default="", index=True)
     age: int | None = None
     language: str = "hi-IN"
@@ -94,7 +95,12 @@ class Doctor(Timestamped, table=True):
     name_hi: str = ""
     name_od: str = ""
     department: str = Field(index=True)
-    language: str
+    language: str  # the language the interpreter uses for this doctor
+    # Profile and provider login (demo data; see seed.py).
+    email: str | None = Field(default=None, unique=True, index=True)
+    mobile: str | None = None
+    languages: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    password_hash: str | None = None
 
 
 class Slot(Timestamped, table=True):
@@ -117,6 +123,8 @@ class Appointment(Timestamped, table=True):
     # FR-B2 follow-ups, in the caller's words.
     since_when: str | None = None
     current_medicines: str | None = None
+    since_when_en: str | None = None
+    current_medicines_en: str | None = None
     language: str = "hi-IN"
     department: str
     status: str = AppointmentStatus.BOOKED
@@ -187,3 +195,13 @@ class EventLog(SQLModel, table=True):
     kind: str = Field(index=True)
     payload: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class AuthToken(SQLModel, table=True):
+    """Opaque bearer token for a logged-in doctor (provider login in the doctor app)."""
+
+    __tablename__ = "auth_tokens"
+    token: str = Field(primary_key=True)
+    doctor_id: int = Field(foreign_key="doctors.id", index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime

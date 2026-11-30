@@ -37,10 +37,40 @@ def set_engine(engine: Engine | None) -> None:
     _engine = engine
 
 
+def migrate_add_columns(engine: Engine) -> list[str]:
+    """Add columns that exist in the models but not yet in the SQLite file.
+
+    Add-only and SQLite-only: enough to keep prototype data across schema
+    additions. New columns must be nullable. Missing indexes are created too.
+    Returns the "table.column" names that were added."""
+    added = []
+    present = []
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            existing = {row[1] for row in conn.exec_driver_sql(f'PRAGMA table_info("{table.name}")')}
+            if not existing:
+                continue  # create_all makes new tables
+            present.append(table)
+            for column in table.columns:
+                if column.name in existing:
+                    continue
+                if not column.nullable:
+                    raise RuntimeError(f"cannot add NOT NULL column {table.name}.{column.name}; reset the database")
+                col_type = column.type.compile(dialect=engine.dialect)
+                conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {col_type}')
+                added.append(f"{table.name}.{column.name}")
+        for table in present:
+            for index in table.indexes:
+                index.create(conn, checkfirst=True)
+    return added
+
+
 def init_db() -> None:
     import clinic_api.models  # noqa: F401  registers the tables
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    migrate_add_columns(engine)
 
 
 def get_session() -> Iterator[Session]:

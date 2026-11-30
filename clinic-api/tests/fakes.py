@@ -13,8 +13,25 @@ class FakeGemini:
         self.calls.append((prompt, kwargs))
         if self.fail:
             raise GeminiUnavailable("fake outage")
-        data = self.data(prompt) if callable(self.data) else self.data
+        if "reads only English" in (kwargs.get("system") or ""):
+            data = english_from_prompt(prompt)
+        else:
+            data = self.data(prompt) if callable(self.data) else self.data
         return GeminiResult(data=data, model="fake", latency_ms=5, attempts=1)
+
+    @property
+    def triage_calls(self):
+        return [c for c in self.calls if "reads only English" not in (c[1].get("system") or "")]
+
+
+def english_from_prompt(prompt: str) -> dict:
+    """Fake English details: 'EN:<original>' for each field, or '' when empty."""
+    fields = dict(line.split(": ", 1) for line in prompt.splitlines() if ": " in line)
+    def en(key):
+        value = fields.get(key, "").strip()
+        return f"EN:{value}" if value else ""
+    return {"name_en": en("Patient's name"), "since_when_en": en("Since when"),
+            "current_medicines_en": en("Current medicines")}
 
 
 class FakeSarvam:
@@ -24,6 +41,10 @@ class FakeSarvam:
     async def translate(self, text, source, target, **kwargs):
         self.calls.append((text, source, target))
         return f"EN[{text}]"
+
+    async def transliterate(self, text, source, target="en-IN"):
+        self.calls.append((text, source, target))
+        return f"translit {text}"
 
 
 class FakeSmsSender:

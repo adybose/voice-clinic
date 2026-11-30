@@ -45,6 +45,7 @@ class Settings(BaseModel):
     audio_dir: Path = REPO_ROOT / "data" / "audio"
 
     # Demo
+    doctor_demo_password: str = ""  # one password for every seeded doctor (provider login)
     hospital_name: str = ""
     # Hospital name in the patient scripts (SMS, read-back); blank = HOSPITAL_NAME.
     hospital_name_hi: str = ""

@@ -116,12 +116,16 @@ def lookup(session: Session, phone: str, now: datetime, tz: str) -> Household:
     return Household(patients, upcoming_appointments(session, ids, now, tz), latest_prescription(session, ids))
 
 
-def upsert_patient(session: Session, phone: str, *, name: str | None, age: int | None, language: str) -> Patient:
+def upsert_patient(
+    session: Session, phone: str, *, name: str | None, age: int | None, language: str, name_en: str | None = None
+) -> Patient:
     """Find this person on the phone by name, or add them to the household.
-    An existing person is never renamed."""
+    An existing person is never renamed; a missing English name is filled in."""
     patient = match_patient(household_patients(session, phone), name)
     if patient is None:
         patient = Patient(phone=phone, name=(name or "").strip() or None, name_key=name_key(name))
+    if name_en and not patient.name_en:
+        patient.name_en = name_en
     if age is not None:
         patient.age = age
     patient.language = language

@@ -70,6 +70,13 @@ class SarvamClient:
         data = await self._post("translate", json=payload, timeout=timeout)
         return data["translated_text"]
 
+    async def transliterate(self, text: str, source: str, target: str = "en-IN") -> str:
+        """Same words in another script, e.g. 'आदित्य' -> 'aditya'."""
+        data = await self._post(
+            "transliterate", json={"input": text, "source_language_code": source, "target_language_code": target}
+        )
+        return data["transliterated_text"]
+
     async def tts(self, text: str, language: str, *, codec: str = "wav", speaker: str | None = None) -> bytes:
         payload = _clean(
             {

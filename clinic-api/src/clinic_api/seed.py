@@ -1,5 +1,6 @@
 """Seed and reset demo data. Run with `uv run python -m clinic_api.seed`."""
 
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,20 +8,35 @@ from sqlalchemy import Engine, func
 from sqlmodel import Session, SQLModel, select
 
 from clinic_api import models  # noqa: F401  registers the tables
+from clinic_api.auth import hash_password
 from clinic_api.config import Settings, get_settings
 from clinic_api.db import get_engine
 from clinic_api.models import DepartmentRow, Department, Doctor, Slot
 
-# (name, department, doctor language, name in Devanagari, name in Odia script)
+# (name, department, interpreter language, name in Devanagari, name in Odia script, spoken languages)
 DOCTORS = [
-    ("Dr. Ananya Rao", Department.GENERAL_MEDICINE, "en-IN", "अनन्या राव", "ଅନନ୍ୟା ରାଓ"),
-    ("Dr. Suresh Gowda", Department.GENERAL_MEDICINE, "kn-IN", "सुरेश गौड़ा", "ସୁରେଶ ଗୌଡା"),
-    ("Dr. Meera Iyer", Department.PAEDIATRICS, "en-IN", "मीरा अय्यर", "ମୀରା ଆୟାର"),
-    ("Dr. Kavita Patnaik", Department.GYNAECOLOGY, "en-IN", "कविता पटनायक", "କବିତା ପଟ୍ଟନାୟକ"),
-    ("Dr. Rahul Hegde", Department.ORTHOPAEDICS, "kn-IN", "राहुल हेगड़े", "ରାହୁଲ ହେଗଡେ"),
-    ("Dr. Farah Khan", Department.DERMATOLOGY, "en-IN", "फ़राह ख़ान", "ଫରାହ ଖାନ"),
-    ("Dr. Vikram Shetty", Department.ENT, "en-IN", "विक्रम शेट्टी", "ବିକ୍ରମ ଶେଟ୍ଟି"),
+    ("Dr. Ananya Rao", Department.GENERAL_MEDICINE, "en-IN", "अनन्या राव", "ଅନନ୍ୟା ରାଓ", ["English", "Hindi"]),
+    ("Dr. Suresh Gowda", Department.GENERAL_MEDICINE, "kn-IN", "सुरेश गौड़ा", "ସୁରେଶ ଗୌଡା", ["Kannada", "English"]),
+    ("Dr. Meera Iyer", Department.PAEDIATRICS, "en-IN", "मीरा अय्यर", "ମୀରା ଆୟାର", ["English", "Tamil"]),
+    ("Dr. Kavita Patnaik", Department.GYNAECOLOGY, "en-IN", "कविता पटनायक", "କବିତା ପଟ୍ଟନାୟକ", ["English"]),
+    ("Dr. Rahul Hegde", Department.ORTHOPAEDICS, "kn-IN", "राहुल हेगड़े", "ରାହୁଲ ହେଗଡେ", ["Kannada", "English"]),
+    ("Dr. Farah Khan", Department.DERMATOLOGY, "en-IN", "फ़राह ख़ान", "ଫରାହ ଖାନ", ["English", "Urdu"]),
+    ("Dr. Vikram Shetty", Department.ENT, "en-IN", "विक्रम शेट्टी", "ବିକ୍ରମ ଶେଟ୍ଟି", ["English", "Kannada"]),
 ]
+
+
+def doctor_profile(index: int, name: str, settings: Settings) -> dict:
+    """Demo login and contact details. The `.example` domain is reserved, and the
+    mobiles are display-only: nothing ever dials or texts them."""
+    first, last = name.removeprefix("Dr. ").lower().split()[:2]
+    slug = re.sub(r"[^a-z0-9]+", "", (settings.hospital_name or "clinic").lower()) or "clinic"
+    return {"email": f"{first}.{last}@{slug}.example", "mobile": f"+91 90000 0000{index + 1}"}
+
+
+def demo_password_hash(settings: Settings) -> str:
+    if not settings.doctor_demo_password:
+        raise RuntimeError("DOCTOR_DEMO_PASSWORD is not set in .env (see .env.example)")
+    return hash_password(settings.doctor_demo_password)
 SLOT_MINUTES = 15
 DAY_START = time(9, 0)
 DAY_END = time(13, 0)
@@ -60,11 +76,15 @@ def reset_and_seed(engine: Engine, settings: Settings, today: date | None = None
     SQLModel.metadata.create_all(engine)
     audio_removed = delete_audio(settings)
 
+    password_hash = demo_password_hash(settings)  # one scrypt run per reset (demo: same password)
     with Session(engine) as session:
         session.add_all(DepartmentRow(name=d.value) for d in Department)
         doctors = [
-            Doctor(name=n, department=d.value, language=lang, name_hi=hi, name_od=od)
-            for n, d, lang, hi, od in DOCTORS
+            Doctor(
+                name=n, department=d.value, language=lang, name_hi=hi, name_od=od, languages=langs,
+                password_hash=password_hash, **doctor_profile(i, n, settings),
+            )
+            for i, (n, d, lang, hi, od, langs) in enumerate(DOCTORS)
         ]
         session.add_all(doctors)
         session.flush()
