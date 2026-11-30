@@ -145,7 +145,7 @@ async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, c
     """Runs TurnRouter over frames. `translation` is a Translation or a function (text) -> Translation."""
     saved = []
 
-    async def translate(text, src, dst, role, context):
+    async def translate(text, src, dst, role, context, gender=None):
         saved.append(("translate", text, src, dst, role, [(c.role, c.text) for c in context]))
         return translation(text) if callable(translation) else translation
 
@@ -461,3 +461,60 @@ def test_start_saves_the_doctors_voice_choice(api, engine, manager, ai):
         assert s.exec(select(Doctor).where(Doctor.name == "Dr. Ananya Rao")).one().gender == "male"
     assert api.get("/api/auth/me", headers=headers).json()["gender"] == "male"
     assert api.post(f"/api/appointments/{appt}/sessions", json={"doctor_gender": "x"}, headers=headers).status_code == 422
+
+
+def test_prompt_lists_only_the_glossary_terms_in_the_utterance():
+    p = system_prompt("en-IN", "hi-IN", "Take one tablet after food for fever.")
+    assert "tablet = गोली" in p and "after food = खाना खाने के बाद" in p and "fever = बुखार" in p
+    assert "syrup" not in p and "injection" not in p
+    assert "Use these fixed terms" not in system_prompt("en-IN", "hi-IN", "Hello, how are you?")
+    assert "दर्द = pain" in system_prompt("hi-IN", "en-IN", "मुझे पेट में दर्द है")
+
+
+async def test_one_connection_is_reused_and_warmed():
+    import httpx
+
+    from clinic_api.ai.gemini import GeminiClient
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"name": "models/live-model"})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [
+            {"text": '{"translation": "नमस्ते", "corrected_source": "", "unsure": false, "reason": ""}'}]}}]})
+
+    from clinic_api.config import Settings
+    s = Settings(gemini_api_key="k", gemini_live_model="live-model", gemini_live_thinking_level="minimal")
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    gemini = GeminiClient(s, http=http)
+    await gemini.warm()
+    for _ in range(2):
+        t = await translate_turn("Hello there.", "en-IN", "hi-IN", gemini, FakeSarvam())
+        assert t.text == "नमस्ते"
+    assert seen[0] == ("GET", "/v1beta/models/live-model")
+    assert [m for m, _ in seen] == ["GET", "POST", "POST"]
+    assert not http.is_closed  # the session's client stays open between turns
+    await http.aclose()
+
+
+async def test_speaker_gender_reaches_the_translator():
+    g = FakeGemini(lambda p: {"translation": "मैं आपको दवा दूँगी।", "corrected_source": "", "unsure": False, "reason": ""})
+    await translate_turn("I will give you medicine.", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor", speaker_gender="female")
+    assert "The doctor speaking is a woman" in g.calls[0][0]
+    await translate_turn("I will give you medicine.", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor")
+    assert "speaking is a" not in g.calls[1][0]
+
+
+async def test_router_passes_the_speakers_gender():
+    got = []
+
+    async def translate(text, src, dst, role, context, gender=None):
+        got.append((role, gender))
+        return Translation("नमस्ते", False, "", "gemini", 500)
+
+    router = TurnRouter(TurnState("en-IN", "hi-IN"), translate, lambda r: 1, stop_secs=0.8,
+                        genders={"doctor": "female", "patient": "male"})
+    await run_test(router, frames_to_send=[T("Hello there."), T("मुझे दर्द है।", Language.HI_IN)])
+    assert got == [("doctor", "female"), ("patient", "male")]

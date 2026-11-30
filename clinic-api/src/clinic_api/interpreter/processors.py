@@ -127,7 +127,7 @@ class TurnRouter(FrameProcessor):
 
     def __init__(self, state: TurnState, translate, save_turn: SaveTurn, stop_secs: float,
                  clock: Callable[[], float] = now, voices: dict[str, str | None] | None = None,
-                 hold_secs: float = HOLD_SECS, **kwargs) -> None:
+                 genders: dict[str, str | None] | None = None, hold_secs: float = HOLD_SECS, **kwargs) -> None:
         super().__init__(**kwargs)
         self.state = state
         self._translate = translate
@@ -135,6 +135,7 @@ class TurnRouter(FrameProcessor):
         self._stop_secs = stop_secs
         self._clock = clock
         self._voices = voices or {}
+        self._genders = genders or {}
         self._hold_secs = hold_secs
         self._vad_stop: float | None = None
         self._held: tuple[str, str | None, float, float] | None = None  # text, language, vad_stop, held_at
@@ -201,7 +202,8 @@ class TurnRouter(FrameProcessor):
         decision = self.state.decide(text, language)
         await self._status("translating")
         result: Translation = await self._translate(
-            text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history)
+            text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
+            self._genders.get(decision.role),
         )
         skipped = result.unsure and word_count(text) <= HOLD_WORDS
         if skipped:

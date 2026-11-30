@@ -34,10 +34,14 @@ def terms_for(lang: str) -> dict[str, str]:
     return {key: forms[lang] for key, forms in TERMS.items() if lang in forms}
 
 
-def glossary_text(source: str, target: str) -> str:
-    """One 'source = target' line per term, for a translation prompt."""
+def glossary_text(source: str, target: str, text: str | None = None) -> str:
+    """One 'source = target' line per term, for a translation prompt. With `text`,
+    only the terms that occur in it (shorter prompts, faster live translation)."""
+    haystack = text.lower() if text is not None else None
     lines = []
     for forms in TERMS.values():
         if source in forms and target in forms:
+            if haystack is not None and forms[source].lower() not in haystack:
+                continue
             lines.append(f"{forms[source]} = {forms[target]}")
     return "\n".join(lines)

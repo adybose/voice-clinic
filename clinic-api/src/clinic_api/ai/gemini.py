@@ -52,6 +52,20 @@ class GeminiClient:
         self._http = http
         self.retry_delay_s = retry_delay_s
 
+    async def warm(self, live: bool = True) -> None:
+        """Open (and keep) the HTTPS connection before the first real call. Costs no tokens."""
+        models = self._models(live)
+        if not models or self._http is None:
+            return
+        try:
+            await self._http.get(
+                f"{self.settings.gemini_api_base}/models/{models[0]}",
+                headers={"x-goog-api-key": self.settings.gemini_api_key},
+                timeout=5.0,
+            )
+        except httpx.HTTPError as e:
+            log.info("gemini warm-up failed (the first turn will connect instead): %s", e)
+
     def _models(self, live: bool) -> list[str]:
         s = self.settings
         pair = [s.gemini_live_model, s.gemini_live_fallback_model] if live else [s.gemini_model, s.gemini_fallback_model]

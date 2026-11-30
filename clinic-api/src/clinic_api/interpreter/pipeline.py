@@ -6,6 +6,7 @@ transport.input -> EchoGate -> VAD (Silero) -> Sarvam STT (auto language)
 
 from dataclasses import dataclass
 
+import httpx
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.pipeline.pipeline import Pipeline
@@ -62,10 +63,12 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
         voice_id=settings.sarvam_tts_speaker or None,
         settings=SarvamTTSService.Settings(language=PIPECAT_LANGUAGE[info.patient_lang]),
     )
-    gemini, sarvam = GeminiClient(settings), SarvamClient(settings)
+    # One keep-alive HTTP client per session: no new TLS handshake on every turn.
+    http = httpx.AsyncClient(timeout=None, limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=120))
+    gemini, sarvam = GeminiClient(settings, http=http), SarvamClient(settings, http=http)
 
-    async def translate(text: str, src: str, dst: str, role: str, context):
-        return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context)
+    async def translate(text: str, src: str, dst: str, role: str, context, gender: str | None):
+        return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context, speaker_gender=gender)
 
     router = TurnRouter(
         TurnState(info.doctor_lang, info.patient_lang),
@@ -73,6 +76,7 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
         save_turn=lambda record: store.save_turn(info.session_id, record),
         stop_secs=stop_secs,
         voices=voices(info, settings),
+        genders={"doctor": info.doctor_gender, "patient": info.patient_gender},
     )
     clock = TurnClock(save_timing=store.save_timing)
     pipeline = Pipeline([transport.input(), EchoGate(), vad, stt, router, tts, clock, transport.output()])
@@ -82,6 +86,14 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
         idle_timeout_secs=30 * 60,
         name=f"interpreter-{info.session_id}",
     )
+
+    @task.event_handler("on_pipeline_started")
+    async def _warm(_task, _frame):
+        await gemini.warm(live=True)
+
+    @task.event_handler("on_pipeline_finished")
+    async def _close(_task, _frame):
+        await http.aclose()
 
     @transport.event_handler("on_client_disconnected")
     async def _on_disconnected(_transport, _client):

@@ -29,8 +29,14 @@ SCHEMA = {
 }
 
 
-def system_prompt(src: str, dst: str) -> str:
+CONTEXT_CHARS = 200
+
+
+def system_prompt(src: str, dst: str, text: str | None = None) -> str:
+    """With `text`, the glossary lists only the terms used in it."""
     s, d = lang_name(src), lang_name(dst)
+    glossary = glossary_text(src, dst, text)
+    terms = f"Use these fixed terms:\n{glossary}\n" if glossary else ""
     return (
         f"You are a medical interpreter between a doctor and a patient. Translate the speaker's words from {s} to {d}. "
         "The words come from automatic speech recognition, so a word may be misheard. If a word is clearly a "
@@ -38,7 +44,7 @@ def system_prompt(src: str, dst: str) -> str:
         "intended words and put the corrected sentence in corrected_source; otherwise leave corrected_source empty. "
         "Use the earlier conversation only to understand the new words; translate only the new words. "
         f"Use simple spoken {d} for a person with little schooling, respectful form, no English words "
-        f"(unless {d} is English), numbers as words when natural. Use these fixed terms:\n{glossary_text(src, dst)}\n"
+        f"(unless {d} is English), numbers as words when natural. {terms}"
         "Never add, answer, advise or explain: output only the translation of what was said. "
         "If the input is unclear, cut off or you are not confident, set unsure=true and give the reason."
     )
@@ -60,11 +66,16 @@ class ContextTurn:
     text: str
 
 
-def build_input(text: str, role: str, context: list[ContextTurn]) -> str:
+def build_input(text: str, role: str, context: list[ContextTurn], speaker_gender: str | None = None) -> str:
     lines = []
+    if speaker_gender in ("female", "male"):
+        person = "woman" if speaker_gender == "female" else "man"
+        lines.append(f"The {role} speaking is a {person}: use the matching grammatical gender when they "
+                     "speak about themselves (e.g. Hindi सकती/सकता, दूँगी/दूँगा).")
+        lines.append("")
     if context:
         lines.append("Earlier conversation (for understanding only):")
-        lines += [f"{t.role.capitalize()}: {t.text}" for t in context]
+        lines += [f"{t.role.capitalize()}: {t.text[:CONTEXT_CHARS]}" for t in context]
         lines.append("")
     lines.append(f"New words from the {role} to translate:")
     lines.append(text)
@@ -82,7 +93,7 @@ def _in_script(text: str, lang: str) -> bool:
 
 async def translate_turn(
     text: str, src: str, dst: str, gemini: GeminiClient, sarvam: SarvamClient,
-    *, role: str = "speaker", context: list[ContextTurn] | None = None,
+    *, role: str = "speaker", context: list[ContextTurn] | None = None, speaker_gender: str | None = None,
 ) -> Translation:
     t0 = time.monotonic()
 
@@ -93,7 +104,8 @@ async def translate_turn(
         return done("", True, "too short to translate", "none")
     try:
         res = await gemini.generate_json(
-            build_input(text, role, context or []), system=system_prompt(src, dst), schema=SCHEMA, live=True
+            build_input(text, role, context or [], speaker_gender), system=system_prompt(src, dst, text),
+            schema=SCHEMA, live=True
         )
         data = res.data if isinstance(res.data, dict) else {}
         out = str(data.get("translation") or "").strip()
