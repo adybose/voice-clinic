@@ -35,6 +35,10 @@ interface Props {
   onPatientLang: (lang: LangCode) => void;
   patientGender?: Gender | null;
   doctorGender?: Gender | null;
+  /** A saved prescription exists, so it can be explained (FR-P2). */
+  canExplain?: boolean;
+  /** The visit has ended: no more sessions. */
+  ended?: boolean;
   kind?: SessionKind;
   factory?: InterpreterFactory;
 }
@@ -42,8 +46,11 @@ interface Props {
 /** FR-C2..C7: one Start/Stop button for the hands-free interpreter, a status line and a live transcript. */
 export default function SessionControls({
   appointmentId, doctorLang, patientLang, onPatientLang, patientGender = null, doctorGender = null,
-  kind = "consultation", factory = lazyInterpreter,
+  kind: initialKind = "consultation", canExplain = false, ended = false, factory = lazyInterpreter,
 }: Props) {
+  const [kind, setKind] = useState<SessionKind>(initialKind);
+  const [past, setPast] = useState<{ kind: SessionKind; turns: InterpreterTurn[] }[]>([]);
+  const [sessionKind, setSessionKind] = useState<SessionKind>(initialKind);
   const [gender, setGender] = useState<Gender | null>(patientGender);
   const [docGender, setDocGender] = useState<Gender | null>(doctorGender);
   const audio = useRef<HTMLAudioElement>(null);
@@ -58,7 +65,9 @@ export default function SessionControls({
 
   const start = async () => {
     setError(null);
+    if (turns.length > 0) setPast((p) => [...p, { kind: sessionKind, turns }]);
     setTurns([]);
+    setSessionKind(kind);
     setBusy(true);
     const c = factory(
       {
@@ -138,7 +147,31 @@ export default function SessionControls({
           <VoiceToggle label="Patient voice" value={gender} onChange={setGender} disabled={running || busy} />
         </div>
       </div>
-      <button className={running ? "start stop" : "start"} disabled={busy} onClick={running ? stop : start}>
+      <div className="segmented kind-pick" role="group" aria-label="Session">
+        {(
+          [
+            ["consultation", "Consultation"],
+            ["prescription", "Explain prescription"],
+          ] as [SessionKind, string][]
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            className={kind === k ? "seg seg-on" : "seg"}
+            aria-pressed={kind === k}
+            disabled={running || busy || ended || (k === "prescription" && !canExplain)}
+            title={k === "prescription" && !canExplain ? "Save the prescription first" : undefined}
+            onClick={() => setKind(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button
+        className={running ? "start stop" : "start"}
+        disabled={busy || (ended && !running)}
+        onClick={running ? stop : start}
+      >
         {busy ? (running ? "Stopping…" : "Starting…") : running ? "Stop" : "Start"}
       </button>
       <p className={`status status-${status}`} role="status" aria-live="polite">
@@ -150,6 +183,17 @@ export default function SessionControls({
         </div>
       )}
       <audio ref={audio} autoPlay playsInline />
+      {past.map((p, i) => (
+        <details key={i} className="past-session">
+          <summary>
+            {p.kind === "prescription" ? "Prescription explanation" : "Consultation"} · {p.turns.length} turns
+          </summary>
+          <Transcript turns={p.turns} patientLang={patientLang} />
+        </details>
+      ))}
+      {(turns.length > 0 || running) && past.length > 0 && (
+        <h3 className="session-title">{sessionKind === "prescription" ? "Prescription explanation" : "Consultation"}</h3>
+      )}
       <Transcript turns={turns} patientLang={patientLang} />
     </section>
   );

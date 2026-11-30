@@ -143,3 +143,35 @@ describe("interpreter controls", () => {
     expect(within(items[1]!).queryByText("Asked to repeat")).not.toBeInTheDocument();
   });
 });
+
+describe("explanation sessions", () => {
+  it("explains the saved prescription as a second session and keeps the first transcript", async () => {
+    const { factory, box } = fakeFactory();
+    render(
+      <SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={vi.fn()}
+        canExplain factory={factory} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn(doctorTurn));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Explain prescription" }));
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(box.start).toHaveBeenLastCalledWith(5, "prescription", "hi-IN", null, null);
+    expect(screen.getByText("Consultation · 1 turns")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Prescription explanation" })).toBeInTheDocument();
+  });
+
+  it("cannot explain before a prescription is saved, nor start after the visit ended", () => {
+    const { factory } = fakeFactory();
+    const { rerender } = render(
+      <SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={vi.fn()} factory={factory} />,
+    );
+    expect(screen.getByRole("button", { name: "Explain prescription" })).toBeDisabled();
+    rerender(
+      <SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={vi.fn()}
+        canExplain ended factory={factory} />,
+    );
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  });
+});

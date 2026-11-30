@@ -37,6 +37,7 @@ class SessionInfo:
     patient_lang: str
     doctor_gender: str | None = None
     patient_gender: str | None = None
+    prescription_lines: tuple[str, ...] = ()  # kind=prescription: what the doctor wrote, for consistent terms
 
 
 def voices(info: SessionInfo, settings: Settings) -> dict[str, str | None]:
@@ -67,8 +68,13 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     http = httpx.AsyncClient(timeout=None, limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=120))
     gemini, sarvam = GeminiClient(settings, http=http), SarvamClient(settings, http=http)
 
+    background = None
+    if info.kind == "prescription" and info.prescription_lines:
+        background = "The doctor is explaining this written prescription:\n" + "\n".join(info.prescription_lines)
+
     async def translate(text: str, src: str, dst: str, role: str, context, gender: str | None):
-        return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context, speaker_gender=gender)
+        return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context,
+                                    speaker_gender=gender, background=background)
 
     router = TurnRouter(
         TurnState(info.doctor_lang, info.patient_lang),

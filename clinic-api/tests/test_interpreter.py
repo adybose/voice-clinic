@@ -556,3 +556,28 @@ async def test_unfinished_piece_nobody_completes_is_relayed_but_never_answered_w
     assert [x[1] for x in saved if isinstance(x, tuple)] == ["You can complete the course and."]
     assert speaks(down) == []  # no "please repeat"
     assert turns(down)[0]["skipped"] is True
+
+
+def test_explanation_session_needs_a_saved_prescription_and_carries_it(api, manager):
+    appt = book(api)["appointment_id"]
+    h = login(api, "ananya.rao@testhospital.example")
+    url = f"/api/appointments/{appt}/sessions"
+    assert api.post(url, json={"kind": "prescription"}, headers=h).status_code == 409
+    api.put(f"/api/appointments/{appt}/prescription", headers=h, json={
+        "items": [{"medicine": "Paracetamol 500 mg", "dose": "1 tablet", "timing": "night",
+                   "food_relation": "after food", "duration": "5 days"}], "advice": "Rest."})
+    r = api.post(url, json={"kind": "prescription"}, headers=h).json()
+    info = manager._sessions[r["session_id"]].info
+    assert info.kind == "prescription"
+    assert info.prescription_lines == ("Paracetamol 500 mg: 1 tablet, night, after food, 5 days", "Advice: Rest.")
+    plain = api.post(url, json={"kind": "consultation"}, headers=h).json()
+    assert manager._sessions[plain["session_id"]].info.prescription_lines == ()
+
+
+async def test_prescription_background_reaches_the_prompt():
+    g = FakeGemini(lambda p: {"translation": "रात को एक गोली।", "corrected_source": "", "unsure": False, "reason": ""})
+    bg = "The doctor is explaining this written prescription:\nParacetamol 500 mg: 1 tablet, night"
+    await translate_turn("Take one at night.", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor", background=bg)
+    assert "Paracetamol 500 mg: 1 tablet, night" in g.calls[0][0]
+    await translate_turn("Take one at night.", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor")
+    assert "written prescription" not in g.calls[1][0]

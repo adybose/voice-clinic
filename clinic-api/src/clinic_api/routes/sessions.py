@@ -13,7 +13,10 @@ from clinic_api.auth import current_doctor
 from clinic_api.db import get_session
 from clinic_api.interpreter.manager import PipelineStartError, SessionManager, ice_servers
 from clinic_api.interpreter.pipeline import SessionInfo
-from clinic_api.models import Appointment, AppointmentStatus, Doctor, InterpreterSession, Patient, Slot, Turn
+from clinic_api.models import (
+    Appointment, AppointmentStatus, Doctor, InterpreterSession, Patient, Prescription, Slot, Turn,
+)
+from clinic_api.rx import prescription_lines
 
 router = APIRouter(prefix="/api", tags=["interpreter"])
 
@@ -62,6 +65,12 @@ async def start_session(
         raise HTTPException(404, "appointment not found")
     if session.get(Slot, appt.slot_id).doctor_id != doctor.id:
         raise HTTPException(403, "This appointment belongs to another doctor.")
+    lines: tuple[str, ...] = ()
+    if req.kind == "prescription":
+        rx = session.exec(select(Prescription).where(Prescription.appointment_id == appointment_id)).first()
+        lines = tuple(prescription_lines(rx))
+        if not lines:
+            raise HTTPException(409, "Save the prescription before explaining it.")
     patient_lang = req.patient_lang or appt.language
     if patient_lang not in PATIENT_LANGS:
         raise HTTPException(422, f"patient language must be one of {', '.join(PATIENT_LANGS)}")
@@ -91,7 +100,7 @@ async def start_session(
     session.refresh(sess)
     key = manager.register(SessionInfo(
         sess.id, appointment_id, sess.kind, sess.doctor_lang, sess.patient_lang,
-        doctor_gender=doctor.gender, patient_gender=patient.gender,
+        doctor_gender=doctor.gender, patient_gender=patient.gender, prescription_lines=lines,
     ))
     return {
         "session_id": sess.id,

@@ -142,6 +142,8 @@ export default function AppointmentDetailPage() {
           onPatientLang={setPatientLang}
           patientGender={a.patient.gender ?? null}
           doctorGender={a.doctor.gender ?? null}
+          canExplain={rx !== null}
+          ended={rx?.status === "final"}
         />
       )}
       <PrescriptionForm appointmentId={a.id} saved={rx} onSaved={setRx} />

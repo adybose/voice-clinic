@@ -831,3 +831,25 @@ textarea {
   gap: 12px;
   margin-top: 12px;
 }
+
+.kind-pick {
+  margin-top: 16px;
+}
+
+.past-session {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+.past-session summary {
+  cursor: pointer;
+  min-height: 32px;
+  font-weight: 600;
+}
+
+.session-title {
+  font-size: 1rem;
+  margin: 12px 0 8px;
+}

@@ -66,8 +66,12 @@ class ContextTurn:
     text: str
 
 
-def build_input(text: str, role: str, context: list[ContextTurn], speaker_gender: str | None = None) -> str:
+def build_input(
+    text: str, role: str, context: list[ContextTurn], speaker_gender: str | None = None, background: str | None = None,
+) -> str:
     lines = []
+    if background:
+        lines += [background + " (for understanding only; translate only the new words)", ""]
     if speaker_gender in ("female", "male"):
         person = "woman" if speaker_gender == "female" else "man"
         lines.append(f"The {role} speaking is a {person}: use the matching grammatical gender when they "
@@ -94,6 +98,7 @@ def _in_script(text: str, lang: str) -> bool:
 async def translate_turn(
     text: str, src: str, dst: str, gemini: GeminiClient, sarvam: SarvamClient,
     *, role: str = "speaker", context: list[ContextTurn] | None = None, speaker_gender: str | None = None,
+    background: str | None = None,
 ) -> Translation:
     t0 = time.monotonic()
 
@@ -104,7 +109,7 @@ async def translate_turn(
         return done("", True, "too short to translate", "none")
     try:
         res = await gemini.generate_json(
-            build_input(text, role, context or [], speaker_gender), system=system_prompt(src, dst, text),
+            build_input(text, role, context or [], speaker_gender, background), system=system_prompt(src, dst, text),
             schema=SCHEMA, live=True
         )
         data = res.data if isinstance(res.data, dict) else {}
