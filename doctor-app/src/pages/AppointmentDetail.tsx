@@ -163,7 +163,8 @@ export default function AppointmentDetailPage() {
       {questions.length > 0 && (
         <section className="panel" aria-labelledby="questions-h">
           <h2 id="questions-h">Questions after the visit</h2>
-          <QuestionList questions={questions} showPatient={false} />
+          <QuestionList questions={questions} showPatient={false}
+            onChanged={(q) => setQuestions((list) => list.map((x) => (x.id === q.id ? q : x)))} />
         </section>
       )}
       <EventLog events={a.events} />

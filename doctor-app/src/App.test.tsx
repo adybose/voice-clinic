@@ -292,4 +292,67 @@ describe("inbox", () => {
     expect(await screen.findByRole("heading", { name: "Questions after the visit" })).toBeInTheDocument();
     expect(screen.getByText("Can I drink tea?")).toBeInTheDocument();
   });
+
+  it("replies: preview the Hindi text and back-translation, then confirm the call and SMS", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    const draft = { status: "draft" as const, language: "hi-IN", text_en: "Come back after 5 days.",
+      text_patient: "पाँच दिन बाद दोबारा दिखाने आइए।", back_en: "Come back after five days.",
+      call_seconds: null, call_error: null, sms_status: null };
+    let state: "open" | "draft" | "calling" = "open";
+    const calls = mockApi({
+      "/api/doctor-questions/count": () => ({ open: state === "calling" ? 0 : 1, urgent: 0 }),
+      "/api/doctor-questions?status=all": () => [question({
+        status: state === "calling" ? "replied" : "open",
+        reply: state === "open" ? null : { ...draft, status: state === "calling" ? "calling" : "draft" } })],
+      "POST /api/doctor-questions/5/reply/preview": (_: unknown, body: unknown) => {
+        expect(body).toEqual({ text: "Come back after 5 days." });
+        state = "draft";
+        return question({ reply: draft });
+      },
+      "POST /api/doctor-questions/5/reply/confirm": () => {
+        state = "calling";
+        return question({ status: "replied", reply: { ...draft, status: "calling" } });
+      },
+    });
+    renderAt("/inbox");
+    await userEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    await userEvent.type(screen.getByLabelText("Your reply (English)"), "Come back after 5 days.");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("पाँच दिन बाद दोबारा दिखाने आइए।")).toBeInTheDocument();
+    expect(screen.getByText("Come back after five days.")).toBeInTheDocument();
+    expect(calls).not.toContain("POST /api/doctor-questions/5/reply/confirm"); // nothing sent before Confirm
+    await userEvent.click(screen.getByRole("button", { name: "Confirm and call the patient" }));
+    expect(calls).toContain("POST /api/doctor-questions/5/reply/confirm");
+    expect(await screen.findByText("Calling the patient…")).toBeInTheDocument();
+  });
+
+  it("shows how the reply reached the patient", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    const reply = { status: "called" as const, language: "hi-IN", text_en: "Come back after 5 days.",
+      text_patient: "पाँच दिन बाद दोबारा दिखाने आइए।", back_en: "x", call_seconds: 42, call_error: null, sms_status: "sent" as const };
+    mockApi({
+      "/api/doctor-questions/count": { open: 0, urgent: 0 },
+      "/api/doctor-questions?status=all": [question({ status: "replied", reply }),
+        question({ id: 7, status: "replied", reply: { ...reply, status: "not_reached", call_seconds: 0 } })],
+    });
+    renderAt("/inbox");
+    expect(await screen.findByText("Called (42 s) · SMS sent")).toBeInTheDocument();
+    expect(screen.getByText("Not reached by phone · SMS sent")).toBeInTheDocument();
+  });
+
+  it("lets the doctor edit after the preview", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({
+      "/api/doctor-questions/count": { open: 1, urgent: 0 },
+      "/api/doctor-questions?status=all": [question()],
+      "POST /api/doctor-questions/5/reply/preview": question({ reply: { status: "draft", language: "hi-IN",
+        text_en: "Yes.", text_patient: "हाँ।", back_en: "Yes.", call_seconds: null, call_error: null, sms_status: null } }),
+    });
+    renderAt("/inbox");
+    await userEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    await userEvent.type(screen.getByLabelText("Your reply (English)"), "Yes.");
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Your reply (English)")).toHaveValue("Yes.");
+  });
 });

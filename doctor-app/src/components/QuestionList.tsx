@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import type { DoctorQuestion } from "../types";
+import ReplyBox, { replyStatus } from "./ReplyBox";
 
 function when(iso: string): string {
   return new Date(iso).toLocaleString("en-IN", {
@@ -9,8 +10,13 @@ function when(iso: string): string {
 
 /** Questions from the phone line: English first, the patient's words beneath. */
 export default function QuestionList({
-  questions, onClose, showPatient = true,
-}: { questions: DoctorQuestion[]; onClose?: (id: number) => void; showPatient?: boolean }) {
+  questions, onClose, onChanged, showPatient = true,
+}: {
+  questions: DoctorQuestion[];
+  onClose?: (id: number) => void;
+  onChanged?: (q: DoctorQuestion) => void;
+  showPatient?: boolean;
+}) {
   return (
     <ul className="plain-list questions">
       {questions.map((q) => (
@@ -19,6 +25,7 @@ export default function QuestionList({
             {q.urgent && <span className="chip chip-warn">Danger sign: emergency advice given</span>}
             {q.status === "answered" && <span className="chip chip-muted">Answered by phone line</span>}
             {q.status === "closed" && <span className="chip chip-muted">Done</span>}
+            {q.reply && q.reply.status !== "draft" && <span className="chip">{replyStatus(q.reply)}</span>}
             {showPatient && (
               <Link to={`/appointment/${q.appointment.id}`}>
                 {q.patient.name} · token {q.appointment.token} · visit {q.appointment.date}
@@ -33,7 +40,15 @@ export default function QuestionList({
               <span className="label">Told the patient (from the prescription):</span> <span>{q.answer_given}</span>
             </p>
           )}
-          {onClose && q.status !== "closed" && (
+          {q.reply && q.reply.status !== "draft" && (
+            <p className="question-answer">
+              <span className="label">Your reply:</span> <span>{q.reply.text_en}</span>
+              <br />
+              <span lang={q.reply.language}>{q.reply.text_patient}</span>
+            </p>
+          )}
+          {onChanged && q.status === "open" && <ReplyBox question={q} onChanged={onChanged} />}
+          {onClose && q.status !== "closed" && q.status !== "replied" && (
             <button type="button" onClick={() => onClose(q.id)}>
               Mark done
             </button>

@@ -153,11 +153,24 @@ export interface SavedPrescription {
 export interface DoctorQuestion {
   id: number;
   created_at: string;
-  status: "open" | "answered" | "closed";
+  status: "open" | "answered" | "closed" | "replied";
   urgent: boolean;
   question_en: string | null;
   question_original: string;
   answer_given: string | null;
   patient: { name: string; name_original: string | null };
   appointment: { id: number; date: string; token: number };
+  reply?: QuestionReply | null;
+}
+
+/** The doctor's reply (T7.3): reviewed, then called and sent by SMS. */
+export interface QuestionReply {
+  status: "draft" | "calling" | "called" | "not_reached" | "call_failed";
+  language: string;
+  text_en: string;
+  text_patient: string;
+  back_en: string;
+  call_seconds: number | null;
+  call_error: string | null;
+  sms_status: "queued" | "sent" | "failed" | null;
 }

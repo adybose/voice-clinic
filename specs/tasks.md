@@ -40,7 +40,8 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 
 ## M7 Post-visit calls
 - [x] **T7.1** Complete the `clinic-inbound` post-visit branch: greet by name, menu (hear prescription, ask a question, book), `get_prescription` read-back, `ask_doctor` logging; answer only from saved data. Export the workflow JSON again. FR-V1..V3. *Done 30 Nov 2026: Clinic API tools + drafts v4 of workflows 5 and 4 (publish in the Dograh UI, then re-run the export).* 
-- [ ] **T7.2** Doctor inbox for post-visit questions in the doctor app. **Check [HUMAN]:** call again after a finished visit and hear the prescription in Hindi.
+- [x] **T7.2** Doctor inbox for post-visit questions in the doctor app. **Check [HUMAN]:** call again after a finished visit and hear the prescription in Hindi. *Done 30 Nov 2026: the user called back, heard the prescription, and the question reached the inbox.*
+- [ ] **T7.3 Doctor reply by call and SMS (added by the user):** reply in English in the inbox → review the patient-language text and back-translation → Confirm → the clinic-reply agent calls the patient with it; SMS after the call (or at once if not answered or failed); no second call. FR-V4. **Check [HUMAN]:** set the agents' model configs and the UUIDs in `.env`, reply from the app, hear the call, get the SMS.
 
 ## M8 Demo hardening
 - [ ] **T8.1** `scripts/dev.sh` starts the Clinic API and doctor app; README with setup, run, reset and the demo script from `specs/requirements.md`.

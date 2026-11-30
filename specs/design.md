@@ -512,3 +512,23 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
     - the profile menu has an "Inbox (n)" item;
     - the appointment page shows that visit's questions.
 
+### Doctor reply by call and SMS (T7.3, 30 Nov 2026)
+- **Deviation:** outbound calls were phase 2 (TRAI 160-series/DLT). For the demo they go out through Dograh's default outbound telephony configuration (the Twilio number); a real deployment needs a 160-series number.
+- **Flow:**
+  - `POST /api/doctor-questions/{id}/reply/preview {text}` (owner only) translates the English reply (Gemini JSON: translation only, plain spoken words, respectful form, glossary, script check). It also makes an independent back-translation with `visit.make_back_translation`, and saves a `question_replies` draft.
+  - `POST …/reply/confirm` sets the question to `replied` and the reply to `calling`, then starts `reply.place_call` in the background.
+- **Call:** `dograh.DograhClient.start_call` → `POST {DOGRAH_API_URL}/api/v1/public/agent/workflow/{DOGRAH_REPLY_AGENT_HI|OD}` with `{phone_number, initial_context}` (Dograh docs: runs/trigger-workflow; the agent must be published). The initial context:
+  - `reply_say`, fixed framing from `speech.reply_call_say`: hospital, the patient's own question, then the doctor's reply;
+  - `reply_text`, `question_id`, `patient_name`, `hospital_name`;
+  - `caller_number`, so the reused `ask_doctor` tool's preset works on an outbound call.
+- **Agents:** `clinic-reply` (workflow 6, Hindi) and `clinic-reply-odia` (7). Start Call greeting = `{{reply_say}}`. The agent repeats the reply word for word on request, logs new questions with `ask_doctor`, never explains, and has an Emergency end. A **Webhook node** posts `{question_id, workflow_run_id, duration}` to `/api/tools/reply_call_done` after the run.
+- **SMS always follows, once** (`reply.send_sms`, guarded by `sms_status`):
+  - webhook with duration > 0 → `called`; otherwise → `not_reached`;
+  - the call can't be placed (not configured or Dograh error) → `call_failed`, SMS at once;
+  - no webhook within `REPLY_SMS_FALLBACK_SECS` (180) → `not_reached`, SMS.
+  - No second call attempt (user decision).
+- **App:**
+  - open questions get **Reply** (textarea → Preview: the patient-language text plus back-translation → Confirm / Edit);
+  - status chips: "Calling the patient…", "Called (42 s) · SMS sent", "Not reached by phone · SMS sent", "Call failed · SMS sent";
+  - the inbox refreshes every 10 s while a call is in progress.
+

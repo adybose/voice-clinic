@@ -96,6 +96,9 @@ export const api = {
   },
   questionCount: () => request<{ open: number; urgent: number }>("/api/doctor-questions/count"),
   closeQuestion: (id: number) => request<DoctorQuestion>(`/api/doctor-questions/${id}/close`, { method: "POST" }),
+  previewReply: (id: number, text: string) =>
+    request<DoctorQuestion>(`/api/doctor-questions/${id}/reply/preview`, { method: "POST", body: JSON.stringify({ text }) }),
+  confirmReply: (id: number) => request<DoctorQuestion>(`/api/doctor-questions/${id}/reply/confirm`, { method: "POST" }),
   stopSession: (sessionId: number) =>
     request<{ session_id: number; ended_at: string; turns: InterpreterTurn[] }>(`/api/sessions/${sessionId}/stop`, {
       method: "POST",

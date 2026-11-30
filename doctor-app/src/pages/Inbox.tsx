@@ -23,6 +23,14 @@ export default function InboxPage() {
     if (ready && token) void load();
   }, [ready, token, load]);
 
+  // While a reply call is in progress, refresh to show how it went (called / SMS).
+  const calling = (rows ?? []).some((q) => q.reply?.status === "calling");
+  useEffect(() => {
+    if (!calling) return;
+    const timer = window.setInterval(() => void load(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [calling, load]);
+
   if (ready && !token) {
     return (
       <main className="page">
@@ -36,6 +44,10 @@ export default function InboxPage() {
 
   const open = (rows ?? []).filter((q) => q.status === "open");
   const rest = (rows ?? []).filter((q) => q.status !== "open");
+  const changed = (q: DoctorQuestion) => {
+    setRows((list) => (list ?? []).map((x) => (x.id === q.id ? q : x)));
+    if (q.status !== "open") window.dispatchEvent(new Event("inbox-changed"));
+  };
   const close = async (id: number) => {
     try {
       await api.closeQuestion(id);
@@ -55,11 +67,11 @@ export default function InboxPage() {
         <>
           <section className="panel" aria-labelledby="open-h">
             <h2 id="open-h">Questions for you ({open.length})</h2>
-            {open.length === 0 ? <p className="muted">No open questions.</p> : <QuestionList questions={open} onClose={close} />}
+            {open.length === 0 ? <p className="muted">No open questions.</p> : <QuestionList questions={open} onClose={close} onChanged={changed} />}
           </section>
           <section className="panel" aria-labelledby="rest-h">
             <details>
-              <summary id="rest-h">Answered by the phone line, or done ({rest.length})</summary>
+              <summary id="rest-h">Replied, answered by the phone line, or done ({rest.length})</summary>
               <QuestionList questions={rest} onClose={close} />
             </details>
           </section>

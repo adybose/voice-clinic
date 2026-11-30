@@ -941,3 +941,21 @@ textarea {
 .question p {
   margin: 0;
 }
+
+.reply-box {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.reply-box textarea {
+  width: 100%;
+}
+
+.reply-patient {
+  font-size: 1.1rem;
+}
+
+.reply-back {
+  color: var(--muted);
+}

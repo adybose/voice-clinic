@@ -41,6 +41,7 @@ Prototype goal: one end-to-end visit in under 5 minutes. A Hindi or Odia speaker
 - **FR-V1** When a known caller rings, greet him by name and offer: hear the prescription again, ask a question, or book a new visit.
 - **FR-V2** "Hear prescription" plays the latest finalised prescription in his language.
 - **FR-V3** Answer only from the saved prescription and summary; log anything else to the doctor inbox.
+- **FR-V4** The doctor can reply to a logged question in the app. After reviewing the patient-language text and its back-translation, the patient is called with the reply in their language, and the same reply is sent by SMS (after the call, or at once if the call is not answered or fails; no second call). *(Added 30 Nov 2026; outbound calls use the demo Twilio number. A real deployment needs a TRAI 160-series/DLT number.)*
 
 ## Non-functional requirements
 | Area | Requirement |
