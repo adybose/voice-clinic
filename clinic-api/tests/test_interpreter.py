@@ -448,3 +448,16 @@ def test_start_passes_genders_and_saves_the_doctors_choice(api, engine, manager,
     with Session(engine) as s:
         assert s.exec(select(Patient)).one().gender == "male"
     assert api.post(f"/api/appointments/{appt}/sessions", json={"patient_gender": "other"}, headers=headers).status_code == 422
+
+
+def test_start_saves_the_doctors_voice_choice(api, engine, manager, ai):
+    from clinic_api.models import Doctor
+    appt = book(api)["appointment_id"]  # Dr. Ananya Rao: female
+    headers = login(api, "ananya.rao@testhospital.example")
+    r = api.post(f"/api/appointments/{appt}/sessions", json={"doctor_gender": "male"}, headers=headers).json()
+    assert r["doctor_gender"] == "male"
+    assert manager._sessions[r["session_id"]].info.doctor_gender == "male"
+    with Session(engine) as s:
+        assert s.exec(select(Doctor).where(Doctor.name == "Dr. Ananya Rao")).one().gender == "male"
+    assert api.get("/api/auth/me", headers=headers).json()["gender"] == "male"
+    assert api.post(f"/api/appointments/{appt}/sessions", json={"doctor_gender": "x"}, headers=headers).status_code == 422

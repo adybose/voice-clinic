@@ -3,6 +3,7 @@ import type { InterpreterClient, InterpreterFactory } from "../interpreter";
 import { langLabel, PATIENT_LANGS } from "../lang";
 import type { Gender, InterpreterStatus, InterpreterTurn, LangCode, SessionKind } from "../types";
 import Transcript from "./Transcript";
+import VoiceToggle from "./VoiceToggle";
 
 const STATUS_TEXT: Record<InterpreterStatus, string> = {
   idle: "Ready. Tap Start, then speak first.",
@@ -33,16 +34,18 @@ interface Props {
   patientLang: LangCode;
   onPatientLang: (lang: LangCode) => void;
   patientGender?: Gender | null;
+  doctorGender?: Gender | null;
   kind?: SessionKind;
   factory?: InterpreterFactory;
 }
 
 /** FR-C2..C7: one Start/Stop button for the hands-free interpreter, a status line and a live transcript. */
 export default function SessionControls({
-  appointmentId, doctorLang, patientLang, onPatientLang, patientGender = null, kind = "consultation",
-  factory = lazyInterpreter,
+  appointmentId, doctorLang, patientLang, onPatientLang, patientGender = null, doctorGender = null,
+  kind = "consultation", factory = lazyInterpreter,
 }: Props) {
   const [gender, setGender] = useState<Gender | null>(patientGender);
+  const [docGender, setDocGender] = useState<Gender | null>(doctorGender);
   const audio = useRef<HTMLAudioElement>(null);
   const client = useRef<InterpreterClient | null>(null);
   const [status, setStatus] = useState<InterpreterStatus>("idle");
@@ -80,7 +83,7 @@ export default function SessionControls({
     );
     client.current = c;
     try {
-      await c.start(appointmentId, kind, patientLang, gender);
+      await c.start(appointmentId, kind, patientLang, gender, docGender);
       setRunning(true);
       setStatus((s) => (s === "connecting" || s === "idle" ? "listening_doctor" : s));
     } catch (e) {
@@ -111,39 +114,28 @@ export default function SessionControls({
     <section className="panel" aria-labelledby="session-h">
       <h2 id="session-h">Interpreter</h2>
       <div className="pair">
-        <div>
-          <span className="label">Doctor speaks</span>
-          <strong>{langLabel(doctorLang)}</strong>
+        <div className="pair-side">
+          <div className="field">
+            <span className="label" id="doctor-speaks">Doctor speaks</span>
+            <span className="readonly-box" aria-labelledby="doctor-speaks">{langLabel(doctorLang)}</span>
+          </div>
+          <VoiceToggle label="Doctor voice" value={docGender} onChange={setDocGender} disabled={running || busy} />
         </div>
         <span className="pair-arrow" aria-hidden>
           ⇄
         </span>
-        <label>
-          <span className="label">Patient speaks</span>
-          <select value={patientLang} disabled={running || busy} onChange={(e) => onPatientLang(e.target.value as LangCode)}>
-            {PATIENT_LANGS.map((l) => (
-              <option key={l} value={l}>
-                {langLabel(l)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="voice-pick" role="group" aria-label="Patient voice">
-          <span className="label">Patient voice</span>
-          <div className="segmented">
-            {(["female", "male"] as Gender[]).map((g) => (
-              <button
-                key={g}
-                type="button"
-                className={gender === g ? "seg seg-on" : "seg"}
-                aria-pressed={gender === g}
-                disabled={running || busy}
-                onClick={() => setGender(g)}
-              >
-                {g === "female" ? "Female" : "Male"}
-              </button>
-            ))}
-          </div>
+        <div className="pair-side">
+          <label className="field">
+            <span className="label">Patient speaks</span>
+            <select value={patientLang} disabled={running || busy} onChange={(e) => onPatientLang(e.target.value as LangCode)}>
+              {PATIENT_LANGS.map((l) => (
+                <option key={l} value={l}>
+                  {langLabel(l)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <VoiceToggle label="Patient voice" value={gender} onChange={setGender} disabled={running || busy} />
         </div>
       </div>
       <button className={running ? "start stop" : "start"} disabled={busy} onClick={running ? stop : start}>

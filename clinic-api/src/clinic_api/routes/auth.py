@@ -25,6 +25,7 @@ def doctor_public(d: Doctor) -> dict:
         "language": d.language,
         "languages": d.languages or [],
         "email": d.email,
+        "gender": d.gender,
     }
 
 

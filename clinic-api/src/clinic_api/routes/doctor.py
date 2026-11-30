@@ -44,6 +44,7 @@ def _doctor(d: Doctor) -> dict:
         "department": d.department,
         "language": d.language,
         "languages": d.languages or [],
+        "gender": d.gender,
     }
 
 

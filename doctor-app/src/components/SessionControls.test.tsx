@@ -25,10 +25,13 @@ const doctorTurn: InterpreterTurn = {
   source_lang: "en-IN", target_lang: "hi-IN",
 };
 
-function setup(factory: InterpreterFactory, onPatientLang = vi.fn(), patientGender: "female" | "male" | null = null) {
+function setup(
+  factory: InterpreterFactory, onPatientLang = vi.fn(), patientGender: "female" | "male" | null = null,
+  doctorGender: "female" | "male" | null = null,
+) {
   render(
     <SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={onPatientLang}
-      patientGender={patientGender} factory={factory} />,
+      patientGender={patientGender} doctorGender={doctorGender} factory={factory} />,
   );
 }
 
@@ -37,7 +40,7 @@ describe("interpreter controls", () => {
     const { factory, box } = fakeFactory();
     setup(factory);
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", null);
+    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", null, null);
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /Patient speaks/ })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("Listening to doctor…");
@@ -100,15 +103,26 @@ describe("interpreter controls", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument();
   });
 
-  it("sends the patient voice the doctor picks, preselected from the booking", async () => {
+  it("sends both voice choices, preselected from the booking and the doctor's profile", async () => {
     const { factory, box } = fakeFactory();
-    setup(factory, vi.fn(), "female");
-    const group = screen.getByRole("group", { name: "Patient voice" });
-    expect(within(group).getByRole("button", { name: "Female" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(within(group).getByRole("button", { name: "Male" }));
+    setup(factory, vi.fn(), "female", "male");
+    const patient = screen.getByRole("group", { name: "Patient voice" });
+    const doctor = screen.getByRole("group", { name: "Doctor voice" });
+    expect(within(patient).getByRole("button", { name: "Female" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(doctor).getByRole("button", { name: "Male" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(patient).getByRole("button", { name: "Male" }));
+    await userEvent.click(within(doctor).getByRole("button", { name: "Female" }));
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", "male");
-    expect(within(group).getByRole("button", { name: "Female" })).toBeDisabled();
+    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", "male", "female");
+    expect(within(patient).getByRole("button", { name: "Female" })).toBeDisabled();
+    expect(within(doctor).getByRole("button", { name: "Male" })).toBeDisabled();
+  });
+
+  it("shows the doctor's language as a read-only field beside the controls", () => {
+    const { factory } = fakeFactory();
+    setup(factory);
+    expect(screen.getByText("Doctor speaks")).toBeInTheDocument();
+    expect(screen.getByText("English")).toHaveClass("readonly-box");
   });
 
   it("shows corrected words with what was heard, and skipped fragments greyed out", async () => {

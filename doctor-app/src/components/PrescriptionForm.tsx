@@ -32,7 +32,7 @@ export default function PrescriptionForm() {
             </label>
           ))}
           {items.length > 1 && (
-            <button type="button" className="link-button" onClick={() => setItems((rows) => rows.filter((_, j) => j !== i))}>
+            <button type="button" className="danger" onClick={() => setItems((rows) => rows.filter((_, j) => j !== i))}>
               Remove medicine {i + 1}
             </button>
           )}

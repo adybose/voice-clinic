@@ -363,12 +363,15 @@ button:disabled {
   margin-top: 12px;
 }
 
-.link-button {
-  border: none;
-  background: none;
+.danger {
   color: var(--error);
-  padding: 0;
-  min-height: 48px;
+  border-color: var(--error);
+}
+
+.rx-row .danger {
+  align-self: end;
+  margin: 10px 0 8px;
+  justify-self: start;
 }
 
 .back {
@@ -539,22 +542,52 @@ button:disabled {
   margin: 0;
 }
 
+/* interpreter fields: every label on one line, every 48 px control on the next */
 .pair {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-  align-items: flex-end;
+  align-items: flex-start;
 }
 
-.pair > * {
+.pair-side {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin: 0;
+}
+
+.field select {
+  width: auto;
+  min-width: 170px;
+  height: 48px;
+}
+
+.readonly-box {
+  display: inline-flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font-weight: 600;
+  min-width: 120px;
 }
 
 .pair-arrow {
   font-size: 1.5rem;
   color: var(--muted);
+  line-height: 48px;
+  /* the label line above the controls: 0.85rem text + 4px gap */
+  margin-top: calc(0.85rem * 1.45 + 4px);
 }
 
 .label {
@@ -752,12 +785,6 @@ textarea {
   margin-left: 0;
 }
 
-.voice-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .segmented {
   display: inline-flex;
   border: 1px solid var(--line);
@@ -765,10 +792,14 @@ textarea {
   overflow: hidden;
 }
 
+.segmented {
+  height: 48px;
+}
+
 .seg {
   border: none;
   border-radius: 0;
-  min-height: 48px;
+  min-height: 46px;
 }
 
 .seg-on {

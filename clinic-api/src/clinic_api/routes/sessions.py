@@ -26,6 +26,7 @@ class StartRequest(BaseModel):
     kind: Literal["consultation", "prescription"] = "consultation"
     patient_lang: str | None = None
     patient_gender: Literal["female", "male"] | None = None  # the doctor's choice; saved on the patient
+    doctor_gender: Literal["female", "male"] | None = None  # the doctor's own voice; saved on their profile
 
 
 def _turn(t: Turn) -> dict:
@@ -72,6 +73,9 @@ async def start_session(
             old.ended_at = datetime.now(UTC)
             session.add(old)
 
+    if req.doctor_gender and doctor.gender != req.doctor_gender:
+        doctor.gender = req.doctor_gender
+        session.add(doctor)
     patient = session.get(Patient, appt.patient_id)
     if req.patient_gender and patient.gender != req.patient_gender:
         patient.gender = req.patient_gender

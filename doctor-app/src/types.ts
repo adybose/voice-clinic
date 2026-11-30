@@ -6,6 +6,7 @@ export interface Doctor {
   department: string;
   language: LangCode;
   languages: string[];
+  gender?: Gender | null;
 }
 
 export interface DoctorProfile extends Doctor {
