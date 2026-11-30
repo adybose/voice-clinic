@@ -7,7 +7,7 @@ import EventLog from "../components/EventLog";
 import PrescriptionForm from "../components/PrescriptionForm";
 import SessionControls from "../components/SessionControls";
 import { langLabel } from "../lang";
-import type { AppointmentDetail, Doctor, LangCode } from "../types";
+import type { AppointmentDetail, Doctor, LangCode, SavedPrescription } from "../types";
 
 type State =
   | { kind: "loading" }
@@ -22,6 +22,7 @@ export default function AppointmentDetailPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [tick, setTick] = useState(0);
   const [patientLang, setPatientLang] = useState<LangCode | null>(null);
+  const [rx, setRx] = useState<SavedPrescription | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -37,8 +38,10 @@ export default function AppointmentDetailPage() {
     } else {
       api
         .appointment(id)
-        .then((a) => {
+        .then(async (a) => {
+          const saved = await api.prescription(id).catch(() => null);
           if (!live) return;
+          setRx(saved);
           setState({ kind: "ok", a });
           setPatientLang(a.language_pair.patient);
         })
@@ -141,7 +144,7 @@ export default function AppointmentDetailPage() {
           doctorGender={a.doctor.gender ?? null}
         />
       )}
-      <PrescriptionForm />
+      <PrescriptionForm appointmentId={a.id} saved={rx} onSaved={setRx} />
       <EventLog events={a.events} />
     </main>
   );

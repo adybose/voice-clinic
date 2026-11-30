@@ -193,4 +193,44 @@ describe("appointment page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove medicine 1" }));
     expect(screen.getByRole("textbox", { name: "Medicine" })).toHaveValue("Paracetamol");
   });
+
+  it("saves the prescription with only filled rows, and reports validation", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    const sent: unknown[] = [];
+    mockApi({
+      "/api/appointments/1": detail,
+      "PUT /api/appointments/1/prescription": (_auth: unknown, body: unknown) => {
+        sent.push(body);
+        return { appointment_id: 1, status: "draft", ...(body as object), patient_text: null, back_translation: null,
+                 audio_url: null, summary_en: null, summary_patient_lang: null, finalised_at: null };
+      },
+    });
+    renderAt("/appointment/1");
+    await screen.findByText("Sore throat.");
+    await userEvent.type(screen.getByRole("textbox", { name: "Dose" }), "1 tablet");
+    await userEvent.click(screen.getByRole("button", { name: "Save prescription" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Each medicine needs a name.");
+    await userEvent.type(screen.getByRole("textbox", { name: "Medicine" }), "Paracetamol 500 mg");
+    await userEvent.click(screen.getByRole("button", { name: "Add medicine" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save prescription" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(sent).toEqual([{ items: [{ medicine: "Paracetamol 500 mg", dose: "1 tablet", timing: "", food_relation: "",
+      duration: "" }], advice: "", follow_up_date: null }]);
+  });
+
+  it("shows a final prescription read-only", async () => {
+    localStorage.setItem("voice-clinic.token", "tok-shetty");
+    mockApi({
+      "/api/appointments/1": detail,
+      "/api/appointments/1/prescription": { appointment_id: 1, status: "final", advice: "Rest", follow_up_date: null,
+        items: [{ medicine: "Paracetamol", dose: "1", timing: "night", food_relation: "after food", duration: "5 days" }],
+        patient_text: "रात को एक गोली।", back_translation: "One tablet at night.", audio_url: null,
+        summary_en: "s", summary_patient_lang: "स", finalised_at: "2026-12-01T05:00:00Z" },
+    });
+    renderAt("/appointment/1");
+    expect(await screen.findByDisplayValue("Paracetamol")).toBeDisabled();
+    expect(screen.getByText("The visit has ended. This prescription is final.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save prescription" })).not.toBeInTheDocument();
+  });
 });
+

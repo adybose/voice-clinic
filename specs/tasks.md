@@ -34,7 +34,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 - [x] **T5.4 Latency tuning:** stream translation into TTS sentence by sentence; measure; record results in `specs/design.md`. Optional switch `INTERPRETER_MODE=gemini_live` to try a Gemini Live model; keep only if it beats the cascade and never answers on its own.
 
 ## M6 Prescription
-- [ ] **T6.1 Form + save:** `PUT /api/appointments/{id}/prescription` with items (medicine, dose, timing, food relation, duration), advice, follow-up date. FR-P1.
+- [x] **T6.1 Form + save:** `PUT /api/appointments/{id}/prescription` with items (medicine, dose, timing, food relation, duration), advice, follow-up date. FR-P1.
 - [ ] **T6.2 Explanation session** reuses M5 with kind `prescription`. FR-P2.
 - [ ] **T6.3 End visit:** `POST /api/appointments/{id}/end` builds the plain-words patient-language prescription (Gemini, glossary, respectful form), its audio (Sarvam TTS), an English back-translation for the doctor, and the visit summary in both languages; the doctor confirms before finishing. FR-P3. **Check:** tests with mocked AI; manual check of the Hindi text.
 

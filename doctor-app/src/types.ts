@@ -130,3 +130,17 @@ export interface InterpreterTurn {
 export type InterpreterStatus =
   | "idle" | "connecting" | "listening_doctor" | "listening_patient" | "translating"
   | "speaking_to_patient" | "speaking_to_doctor";
+
+export interface SavedPrescription {
+  appointment_id: number;
+  status: "draft" | "ready" | "final";
+  items: PrescriptionItem[];
+  advice: string;
+  follow_up_date: string | null;
+  patient_text: string | null;
+  back_translation: string | null;
+  audio_url: string | null;
+  summary_en: string | null;
+  summary_patient_lang: string | null;
+  finalised_at: string | null;
+}

@@ -817,3 +817,17 @@ textarea {
   color: var(--muted);
   font-style: italic;
 }
+
+.rx-fields {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}

@@ -1,6 +1,6 @@
 import type {
-  AppointmentDetail, Clinic, DayList, Doctor, DoctorProfile, Gender, InterpreterTurn, LangCode, LoggedInDoctor, Roster,
-  SessionKind, SessionStart,
+  AppointmentDetail, Clinic, DayList, Doctor, DoctorProfile, Gender, InterpreterTurn, LangCode, LoggedInDoctor,
+  PrescriptionItem, Roster, SavedPrescription, SessionKind, SessionStart,
 } from "./types";
 
 export class ApiError extends Error {
@@ -71,6 +71,15 @@ export const api = {
         kind, patient_lang: patientLang,
         patient_gender: patientGender ?? undefined, doctor_gender: doctorGender ?? undefined,
       }),
+    }),
+  prescription: (appointmentId: number) =>
+    request<SavedPrescription | null>(`/api/appointments/${appointmentId}/prescription`),
+  savePrescription: (
+    appointmentId: number, body: { items: PrescriptionItem[]; advice: string; follow_up_date: string | null },
+  ) =>
+    request<SavedPrescription>(`/api/appointments/${appointmentId}/prescription`, {
+      method: "PUT",
+      body: JSON.stringify(body),
     }),
   stopSession: (sessionId: number) =>
     request<{ session_id: number; ended_at: string; turns: InterpreterTurn[] }>(`/api/sessions/${sessionId}/stop`, {
