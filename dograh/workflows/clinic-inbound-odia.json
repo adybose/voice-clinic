@@ -1,7 +1,7 @@
 {
   "name": "clinic-inbound-odia",
   "workflow_id": 4,
-  "saved_version": "draft v2 (v1 = one-node starter, published)",
+  "saved_version": "draft v3 (households: always ask the patient's name); v2 published 30 Nov; v1 = starter",
   "model_config": "clinic-odia (Sarvam STT/TTS od-IN, gemini-3.6-flash)",
   "source": "clinic-inbound-odia.ts",
   "pre_call_fetch": {
@@ -26,7 +26,12 @@
       "category": "http_api",
       "method": "POST",
       "url": "http://host.docker.internal:8100/api/tools/book_appointment",
-      "filler": "ଟିକେ ରୁହନ୍ତୁ, ଆପଣଙ୍କ ନାମ ଲେଖୁଛି।"
+      "filler": "ଟିକେ ରୁହନ୍ତୁ, ନାମ ଲେଖୁଛି।",
+      "required_params": [
+        "complaint",
+        "name",
+        "language"
+      ]
     },
     {
       "name": "get_prescription_odia",
@@ -58,5 +63,15 @@
     "Emergency (end)",
     "Goodbye (end)"
   ],
-  "full_api_export": "bash scripts/export-workflow.sh 4 clinic-inbound-odia  ->  clinic-inbound-odia.api.json"
+  "full_api_export": "bash scripts/export-workflow.sh 4 clinic-inbound-odia  ->  clinic-inbound-odia.api.json",
+  "pre_call_context": [
+    "hospital_name",
+    "caller_status",
+    "caller_known",
+    "household",
+    "patient_name (only when one person uses the phone)",
+    "patient_age",
+    "patient_language",
+    "upcoming_say"
+  ]
 }
