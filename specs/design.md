@@ -323,4 +323,15 @@ Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 5543
 - **Smoke test (30 Nov):** an aiortc client against a second API instance (copy of the DB): session created, SDP answer with an audio m-line, peer `connected`, pipeline linked in the order above, Stop clean.
 - **Client (T5.3):** `@pipecat-ai/client-js` 1.18 + `@pipecat-ai/small-webrtc-transport` 1.11, `connect({webrtcRequestParams: {endpoint: connection_url}})`. The transport POSTs the offer and PATCHes ICE candidates (snake_case `pc_id`, `candidates[].sdp_mid`, `sdp_mline_index`) to the same URL. The bot's audio track plays through an `<audio>` element (`onTrackStarted`). The Pipecat client is lazy-loaded on the first Start (main bundle 285 kB, interpreter chunk 431 kB). The app shows the status line, a two-language transcript with speaker labels, an "Asked to repeat" marker, and a latency badge per turn (green ≤ 2.5 s). After Stop it reloads the stored turns with their final timings.
 - **Network:** signalling goes through the Vite proxy (and the Cloudflare tunnel on the tablet). Media flows directly between the browser and the API's aiortc peer, so the tablet must be on the same Wi-Fi as the Mac unless `WEBRTC_ICE_SERVERS` adds a TURN server.
+- **Fix (30 Nov): "Start" stuck on Connecting.** `WorkerRunner.add_workers()` is a coroutine; called without `await`, the runner started empty, so the browser's RTVI `client-ready` was never answered with `bot-ready`. It is now awaited. Pipecat's `SmallWebRTCRequestHandler` only logs exceptions from the start callback, so `SessionManager.offer` now records them and the offer endpoint returns HTTP 500 ("The interpreter could not start: …"). The app gives up after 20 s with the connection state instead of spinning forever.
+- **End-to-end check:** `bash scripts/check-interpreter.sh [appointment]` starts a second API on port 8199 with a temporary copy of the database. It connects like the app (RTVI `client-ready` on the `chat` data channel), speaks a Sarvam-TTS English question and Hindi answer, and prints each turn, its timings and PASS/FAIL. First runs: bot-ready in 0.4–0.9 s; turns relayed both ways.
+
+  | Turn | stt_ms | translate_ms | tts_first_audio_ms | total_ms |
+  | --- | --- | --- | --- | --- |
+  | English → Hindi, run 1 | 482 | 1829 | 241 | 3361 |
+  | Hindi → English, run 1 | 466 | 1551 | 206 | 3039 |
+  | English → Hindi, run 2 | 1017 | 1975 | 249 | 4060 |
+  | Hindi → English, run 2 | 508 | 1181 | 350 | 2845 |
+
+  `total_ms` includes the 0.8 s end-of-turn silence. Above the 2.5 s budget: translation is the largest part (T5.4).
 

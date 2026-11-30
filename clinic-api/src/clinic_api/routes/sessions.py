@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 from clinic_api.ai.lang import PATIENT_LANGS
 from clinic_api.auth import current_doctor
 from clinic_api.db import get_session
-from clinic_api.interpreter.manager import SessionManager, ice_servers
+from clinic_api.interpreter.manager import PipelineStartError, SessionManager, ice_servers
 from clinic_api.interpreter.pipeline import SessionInfo
 from clinic_api.models import Appointment, AppointmentStatus, Doctor, InterpreterSession, Slot, Turn
 
@@ -99,7 +99,10 @@ async def session_offer(
     run = manager.check(session_id, key)
     if run is None:
         raise HTTPException(403, "invalid session key")
-    return await manager.offer(run, body)
+    try:
+        return await manager.offer(run, body)
+    except PipelineStartError as e:
+        raise HTTPException(500, str(e)) from e
 
 
 @router.patch("/sessions/{session_id}/offer", status_code=204)

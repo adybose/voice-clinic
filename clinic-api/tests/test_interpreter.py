@@ -270,3 +270,75 @@ def test_stop_ends_the_session_and_returns_turns(api, engine, manager):
     with Session(engine) as s:
         assert s.exec(select(InterpreterSession)).one().ended_at is not None
     assert api.get(f"/api/sessions/{sid}/turns", headers=headers).json() == []
+
+
+async def _aiortc_offer() -> dict:
+    from aiortc import RTCPeerConnection
+
+    pc = RTCPeerConnection()
+    pc.addTransceiver("audio", direction="sendrecv")
+    pc.createDataChannel("chat")
+    await pc.setLocalDescription(await pc.createOffer())
+    offer = {"sdp": pc.localDescription.sdp, "type": "offer"}
+    await pc.close()
+    return offer
+
+
+async def test_pipeline_start_failure_is_reported_not_swallowed(settings):
+    from clinic_api.interpreter.manager import PipelineStartError
+    from clinic_api.interpreter.pipeline import SessionInfo
+
+    def broken(conn, info, s):
+        raise RuntimeError("no Sarvam key")
+
+    m = SessionManager(settings, build=broken)
+    run = m.check(1, m.register(SessionInfo(1, 1, "consultation", "en-IN", "hi-IN")))
+    with pytest.raises(PipelineStartError, match="no Sarvam key"):
+        await m.offer(run, await _aiortc_offer())
+    await m.shutdown()
+
+
+async def test_runner_really_gets_the_pipeline(settings, monkeypatch):
+    """Regression: add_workers() is a coroutine; without await the runner ran empty."""
+    import clinic_api.interpreter.manager as mgr
+    from clinic_api.interpreter.pipeline import SessionInfo
+
+    added, ran = [], []
+
+    class FakeRunner:
+        def __init__(self, **kwargs):
+            pass
+
+        async def add_workers(self, *workers):
+            added.extend(workers)
+
+        async def run(self):
+            ran.append(True)
+
+    monkeypatch.setattr(mgr, "PipelineRunner", FakeRunner)
+    task = FakeTask()
+    m = SessionManager(settings, build=lambda conn, info, s: task)
+    run = m.check(1, m.register(SessionInfo(1, 1, "consultation", "en-IN", "hi-IN")))
+    answer = await m.offer(run, await _aiortc_offer())
+    assert answer["type"] == "answer" and answer["pc_id"] in run.pc_ids
+    await run.runner_task
+    assert added == [task] and ran == [True]
+    await m.shutdown()
+
+
+def test_offer_route_returns_500_when_the_pipeline_cannot_start(api, settings):
+    import asyncio
+
+    from clinic_api.main import app
+    from clinic_api.routes.sessions import get_manager
+
+    def broken(conn, info, s):
+        raise RuntimeError("no Sarvam key")
+
+    m = SessionManager(settings, build=broken)
+    app.dependency_overrides[get_manager] = lambda: m
+    appt = book(api)["appointment_id"]
+    start = api.post(f"/api/appointments/{appt}/sessions", json={},
+                     headers=login(api, "ananya.rao@testhospital.example")).json()
+    r = api.post(start["connection_url"], json=asyncio.run(_aiortc_offer()))
+    assert r.status_code == 500 and "could not start" in r.json()["detail"]

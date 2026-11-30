@@ -18,6 +18,25 @@ export interface InterpreterClient {
 
 export type InterpreterFactory = (events: InterpreterEvents, audio: HTMLAudioElement) => InterpreterClient;
 
+export const CONNECT_TIMEOUT_MS = 20_000;
+
+/** Rejects if `promise` does not settle within `ms`. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: () => string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message())), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 function micMessage(err: unknown): string {
   const name = (err as { name?: string })?.name;
   if (name === "NotAllowedError") return "Microphone permission was denied. Allow the microphone for this site and try again.";
@@ -32,6 +51,7 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
   let client: PipecatClient | null = null;
   let session: SessionStart | null = null;
   let stopping = false;
+  let transportState = "new";
 
   return {
     async start(appointmentId, kind, patientLang) {
@@ -56,17 +76,26 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
             }
           },
           onError: (message) => events.onError(String((message as { data?: { message?: string } })?.data?.message ?? "Connection error")),
+          onTransportStateChanged: (state) => {
+            transportState = String(state);
+          },
           onDisconnected: () => {
             if (!stopping) events.onEnded();
           },
         },
       });
       try {
-        await client.connect({ webrtcRequestParams: { endpoint: session.connection_url } });
+        await withTimeout(
+          client.connect({ webrtcRequestParams: { endpoint: session.connection_url } }),
+          CONNECT_TIMEOUT_MS,
+          () => `Could not connect to the interpreter (connection state: ${transportState}). Check that the tablet is on the same Wi-Fi as the clinic computer, then try again.`,
+        );
       } catch (err) {
+        stopping = true;
+        await client.disconnect().catch(() => undefined);
         await api.stopSession(session.session_id).catch(() => undefined);
         client = null;
-        throw new Error(micMessage(err));
+        throw new Error(err instanceof Error && err.message.startsWith("Could not connect") ? err.message : micMessage(err));
       }
       return session;
     },

@@ -22,6 +22,10 @@ from clinic_api.interpreter.pipeline import SessionInfo, build_task
 log = logging.getLogger(__name__)
 
 
+class PipelineStartError(RuntimeError):
+    """Building or starting a session's pipeline failed."""
+
+
 @dataclass
 class Running:
     info: SessionInfo
@@ -62,15 +66,26 @@ class SessionManager:
         if request.pc_id and request.pc_id not in run.pc_ids:
             request.pc_id = None  # never reuse another session's peer connection
 
-        async def start(connection) -> None:
-            if run.runner_task and not run.runner_task.done():
-                await self._cancel(run)
-            run.task = self._build(connection, run.info, self.settings)
-            runner = PipelineRunner(handle_sigint=False, name=f"session-{run.info.session_id}")
-            runner.add_workers(run.task)
-            run.runner_task = asyncio.create_task(runner.run())
+        failure: list[BaseException] = []
 
+        async def start(connection) -> None:
+            try:
+                if run.runner_task and not run.runner_task.done():
+                    await self._cancel(run)
+                run.task = self._build(connection, run.info, self.settings)
+                runner = PipelineRunner(handle_sigint=False, name=f"session-{run.info.session_id}")
+                await runner.add_workers(run.task)
+                run.runner_task = asyncio.create_task(runner.run())
+                log.info("session %s: pipeline started", run.info.session_id)
+            except BaseException as e:  # noqa: BLE001  the handler would only log it; surface it instead
+                log.exception("session %s: pipeline failed to start", run.info.session_id)
+                failure.append(e)
+                raise
+
+        log.info("session %s: offer received", run.info.session_id)
         answer = await self._handler.handle_web_request(request, start)
+        if failure:
+            raise PipelineStartError(f"The interpreter could not start: {failure[0]}") from failure[0]
         if answer:
             run.pc_ids.add(answer["pc_id"])
         return answer
