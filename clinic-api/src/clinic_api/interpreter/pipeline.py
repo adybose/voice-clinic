@@ -88,6 +88,7 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
         genders={"doctor": info.doctor_gender, "patient": info.patient_gender},
         hold_secs=settings.interpreter_hold_secs,
         keyterms=terms,
+        delete_turn=store.delete_turn,
     )
     clock = TurnClock(save_timing=store.save_timing)
     pipeline = Pipeline([transport.input(), EchoGate(), vad, stt, router, tts, clock, transport.output()])

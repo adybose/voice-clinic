@@ -7,6 +7,8 @@ export interface InterpreterEvents {
   onStatus: (status: InterpreterStatus) => void;
   onTurn: (turn: InterpreterTurn) => void;
   onTiming: (id: number, ttsFirstAudioMs: number, totalMs: number) => void;
+  /** A skipped cut-off was joined with its continuation; the joined turn replaces it. */
+  onTurnRemoved?: (id: number) => void;
   onError: (message: string) => void;
   onEnded: () => void;
 }
@@ -84,6 +86,7 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
           onServerMessage: (data: { type?: string } & Record<string, unknown>) => {
             if (data?.type === "status") events.onStatus(data.status as InterpreterStatus);
             else if (data?.type === "turn") events.onTurn(data as unknown as InterpreterTurn);
+            else if (data?.type === "turn_removed") events.onTurnRemoved?.(Number(data.id));
             else if (data?.type === "turn_timing")
               events.onTiming(Number(data.id), Number(data.tts_first_audio_ms), Number(data.total_ms));
           },

@@ -82,6 +82,7 @@ export default function SessionControls({
           setTurns((list) =>
             list.map((t) => (t.id === id ? { ...t, tts_first_audio_ms: tts, total_ms: total, pending: false } : t)),
           ),
+        onTurnRemoved: (id) => setTurns((list) => list.filter((t) => t.id !== id)),
         onError: setError,
         onEnded: () => {
           setRunning(false);

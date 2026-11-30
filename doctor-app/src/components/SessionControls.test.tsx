@@ -230,4 +230,15 @@ describe("patient speaking another language", () => {
       unsure: true, reason: "words missing" }));
     expect(screen.getByText("Asked to repeat")).toHaveAttribute("title", "words missing");
   });
+
+  it("removes a skipped cut-off when it is joined with its continuation", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn({ id: 5, role: "doctor", source_text: "you just need to", translated_text: null,
+      unsure: true, skipped: true }));
+    expect(screen.getByText("you just need to")).toBeInTheDocument();
+    act(() => box.events!.onTurnRemoved!(5));
+    expect(screen.queryByText("you just need to")).not.toBeInTheDocument();
+  });
 });

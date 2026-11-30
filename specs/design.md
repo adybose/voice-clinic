@@ -472,3 +472,6 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **The patient's words in the doctor's language** (a patient's "Thank you") are shown on the patient side and not relayed; the doctor understood them.
 - **Quick follow-on = same speaker:** a turn of ≤3 words whose speech started after the previous turn ended but before any translation audio played is the previous speaker continuing (`role_source="follow_on"`), whatever its language. Timestamps come from `VADUserStartedSpeakingFrame` and `BotStartedSpeakingFrame`, because the next speech often starts while the previous turn is still being translated. Session example: "ठीक है डॉक्टर।" … "Thank you."
 
+### Interpreter: rejoining a cut-off after a long pause (30 Nov 2026, 21:4x visit)
+- When a held cut-off is flushed and skipped (nothing spoken), the router keeps it for `REJOIN_SECS` (10 s). If the same speaker's next words (same language, nothing relayed in between) arrive in that time, they are joined with it and translated as one sentence. The skipped turn is deleted (`store.delete_turn`) and the app removes it (`turn_removed` message). Example: "Yeah, so I've written it this you just need to" … (pause longer than the hold) … "take it for 5 days, twice a day." Normal turns get no added delay.
+

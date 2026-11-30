@@ -177,7 +177,7 @@ async def test_echo_gate_opens_after_the_tail():
     assert not gate.muted
 
 
-async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, clock=None):
+async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, clock=None, delete_turn=None):
     """Runs TurnRouter over frames. `translation` is a Translation or a function (text) -> Translation."""
     saved = []
 
@@ -190,7 +190,8 @@ async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, c
         return 40 + len([x for x in saved if not isinstance(x, tuple)])
 
     router = TurnRouter(state, translate, save, stop_secs=0.8, clock=clock or (lambda: 10.0),
-                        voices=voices or {"doctor": "rahul", "patient": "priya"}, hold_secs=hold_secs)
+                        voices=voices or {"doctor": "rahul", "patient": "priya"}, hold_secs=hold_secs,
+                        delete_turn=delete_turn)
     down, _ = await run_test(router, frames_to_send=frames)
     return down, saved
 
@@ -829,7 +830,7 @@ async def test_session_18_replay():
         "Okay, so let's take a look.": (False, "ठीक है, देख लेते हैं।", "doctor"),
         "से आ।": (True, "", "doctor"),
         "So I can see.": (False, "तो मैं देख सकता हूँ।", "doctor"),
-        "There is some inflammation.": (False, "थोड़ी सूजन है।", "doctor"),
+        "That there is some inflammation.": (False, "कि थोड़ी सूजन है।", "doctor"),
     }
     down, saved = await _router_run(state, _hinted(table), [
         T("Okay, so uh let's take a look."), T("से आ।", Language.HI_IN), T("So I can see."), T("That."),
@@ -838,7 +839,9 @@ async def test_session_18_replay():
     assert [(x["role"], x["skipped"]) for x in t] == [
         ("doctor", False), ("doctor", True), ("doctor", False), ("doctor", True), ("doctor", False)]
     assert t[1]["role_source"] == "context"  # "say aa" heard as Hindi, placed by the conversation
-    assert speaks(down) == ["ठीक है, देख लेते हैं।", "तो मैं देख सकता हूँ।", "थोड़ी सूजन है।"]
+    # "That." (skipped) is rejoined with its continuation: what the doctor actually said.
+    assert _removed(down) == [t[3]["id"]] and t[4]["source_text"] == "That there is some inflammation."
+    assert speaks(down) == ["ठीक है, देख लेते हैं।", "तो मैं देख सकता हूँ।", "कि थोड़ी सूजन है।"]
 
 
 async def test_doctors_english_written_in_devanagari_is_shown_in_english_and_relayed():
@@ -1044,3 +1047,53 @@ def _mono():
     """A clock that moves 10 ms per reading, so 'before' and 'after' are distinct."""
     _t0[0] += 0.01
     return _t0[0]
+
+
+
+def _removed(down):
+    return [f.data["id"] for f in down if isinstance(f, RTVIServerMessageFrame) and f.data.get("type") == "turn_removed"]
+
+
+async def test_cut_off_finished_after_a_long_pause_is_rejoined():
+    import time as _t
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    deleted = []
+
+    def tr(text):
+        if text.endswith("need to"):
+            return Translation("", True, "cut off", "gemini", 400)
+        return ok("जी, मैंने लिख दिया है, आपको इसे पाँच दिन, दिन में दो बार लेना है।")
+    down, saved = await _router_run(state, tr, [
+        T("Yeah, so I've written it this you just need to"), SleepFrame(sleep=0.25),  # longer than the hold
+        T("take it for 5 days, twice a day. I'll explain it later."), SleepFrame(sleep=0.05)],
+        hold_secs=0.1, clock=_t.monotonic, delete_turn=deleted.append)
+    calls = [x[1] for x in saved if isinstance(x, tuple)]
+    assert calls[-1] == "Yeah, so I've written it this you just need to take it for 5 days, twice a day. I'll explain it later."
+    first_id = turns(down)[0]["id"]
+    assert turns(down)[0]["skipped"] is True and _removed(down) == [first_id] and deleted == [first_id]
+    assert len(speaks(down)) == 1
+
+
+async def test_orphan_is_not_joined_with_the_other_speaker_or_after_long():
+    import time as _t
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    cut = Translation("", True, "cut off", "gemini", 400)
+    down, saved = await _router_run(state, lambda t: cut if t.endswith("need to") else ok("Okay."), [
+        T("Yeah, so I've written it this you just need to"), SleepFrame(sleep=0.25),
+        T("ठीक है डॉक्टर।", Language.HI_IN), SleepFrame(sleep=0.05)], hold_secs=0.1, clock=_t.monotonic)
+    assert _removed(down) == [] and [x["role"] for x in turns(down)] == ["doctor", "patient"]
+
+    from clinic_api.interpreter import processors
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    old = processors.REJOIN_SECS
+    processors.REJOIN_SECS = 0.1
+    try:
+        down, saved = await _router_run(state, lambda t: cut if t.endswith("need to") else ok("ठीक।"), [
+            T("Yeah, so I've written it this you just need to"), SleepFrame(sleep=0.35),
+            T("take it for 5 days, twice a day."), SleepFrame(sleep=0.05)], hold_secs=0.1, clock=_t.monotonic)
+    finally:
+        processors.REJOIN_SECS = old
+    assert _removed(down) == []

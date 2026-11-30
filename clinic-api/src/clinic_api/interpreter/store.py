@@ -40,3 +40,12 @@ def save_timing(turn_id: int, tts_first_audio_ms: int, total_ms: int) -> None:
         turn.total_ms = total_ms
         s.add(turn)
         s.commit()
+
+
+def delete_turn(turn_id: int) -> None:
+    """A skipped cut-off that was joined with its continuation (the joined turn replaces it)."""
+    with Session(get_engine()) as s:
+        turn = s.get(Turn, turn_id)
+        if turn is not None:
+            s.delete(turn)
+            s.commit()

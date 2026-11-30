@@ -136,6 +136,7 @@ AUX_MIN_WORDS = 4
 # Pure hesitation, never a word or an instruction: removed anywhere in a sentence ("no problem. uh, I'll…").
 HESITATIONS = {"uh", "um", "uhm", "er", "erm", "hm", "mhm", "हम्म", "हम्", "उम्म", "उम्"}
 CONTEXT_MAX_WORDS = 5
+REJOIN_SECS = 10.0  # a skipped cut-off can still be joined with the same speaker's next words this long
 STT_GRACE_SECS = 3.0  # after the speaker stops again, how long to wait for that speech's transcript
 LOW_RECOGNITION = 0.3  # Sarvam language_probability below this: the recogniser barely heard words  # the translator's "who said it" can relabel only turns this short
 
@@ -243,8 +244,12 @@ class TurnRouter(FrameProcessor):
     def __init__(self, state: TurnState, translate, save_turn: SaveTurn, stop_secs: float,
                  clock: Callable[[], float] = now, voices: dict[str, str | None] | None = None,
                  genders: dict[str, str | None] | None = None, hold_secs: float = HOLD_SECS,
-                 keyterms: list[str] | None = None, **kwargs) -> None:
+                 keyterms: list[str] | None = None, delete_turn: Callable[[int], None] | None = None,
+                 **kwargs) -> None:
         super().__init__(**kwargs)
+        self._delete_turn = delete_turn
+        # A cut-off that was skipped (nothing spoken): text, language, turn id, when.
+        self._orphan: tuple[str, str | None, int, float] | None = None
         self._keyterms = keyterms or []
         self.state = state
         self._translate = translate
@@ -309,6 +314,7 @@ class TurnRouter(FrameProcessor):
             return
         text = strip_fillers(text)
         language = frame.language.value if isinstance(frame.language, Language) else frame.language
+        text, language = await self._rejoin_orphan(text, language)
         if self._held is not None:
             held_text, held_lang, held_vad, held_at, prior = self._held
             self._cancel_flush()
@@ -356,6 +362,21 @@ class TurnRouter(FrameProcessor):
                              listener_lang=self.state.patient_lang)
             return doctor, replace(result, text=spoken, corrected_source=english)
         return decision, result
+
+    async def _rejoin_orphan(self, text: str, language: str | None) -> tuple[str, str | None]:
+        """'Yeah, so I've written it this you just need to' (skipped after a long pause) +
+        'take it for 5 days…' -> one sentence; the skipped turn is removed."""
+        orphan, self._orphan = self._orphan, None
+        if orphan is None or self._held is not None:
+            return text, language
+        o_text, o_lang, o_id, o_at = orphan
+        if self._clock() - o_at > REJOIN_SECS or self._lang_of(o_text, o_lang) != self._lang_of(text, language):
+            return text, language
+        logger.info(f"rejoining skipped cut-off {o_text!r} with {text!r}")
+        if self._delete_turn is not None:
+            self._delete_turn(o_id)
+        await self.push_frame(RTVIServerMessageFrame(data={"type": "turn_removed", "id": o_id}))
+        return join_fragments(o_text, text), language or o_lang
 
     def _follow_on_role(self) -> str | None:
         """The previous speaker, if this speech started after their turn ended but before
@@ -429,6 +450,8 @@ class TurnRouter(FrameProcessor):
         self._prev_turn = (decision.role, vad_stop)
         speaker_voice = self._voices.get(decision.role)
         turn_id = self._save(TurnRecord(decision, text, result, stt_ms, skipped=skipped))
+        # A skipped cut-off may still be finished after a long pause; anything else ends that chance.
+        self._orphan = (text, language, turn_id, self._clock()) if skipped and unfinished else None
         await self.push_frame(RTVIServerMessageFrame(data={
             "type": "turn",
             "id": turn_id,
