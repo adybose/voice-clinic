@@ -136,6 +136,7 @@ AUX_MIN_WORDS = 4
 # Pure hesitation, never a word or an instruction: removed anywhere in a sentence ("no problem. uh, I'll…").
 HESITATIONS = {"uh", "um", "uhm", "er", "erm", "hm", "mhm", "हम्म", "हम्", "उम्म", "उम्"}
 CONTEXT_MAX_WORDS = 5
+STT_GRACE_SECS = 3.0  # after the speaker stops again, how long to wait for that speech's transcript
 LOW_RECOGNITION = 0.3  # Sarvam language_probability below this: the recogniser barely heard words  # the translator's "who said it" can relabel only turns this short
 
 # Not stripped from the start or end of a longer sentence: real words there ("A tablet…", "आ गया").
@@ -257,6 +258,7 @@ class TurnRouter(FrameProcessor):
         # text, language, vad_stop, held_at, prior unsure translation (None for a cut-off sentence)
         self._held: tuple[str, str | None, float, float, Translation | None] | None = None
         self._flush_task = None
+        self._continuing = False  # the speaker started talking again while words were held
         self._history: list[ContextTurn] = []
 
     async def _status(self, status: str) -> None:
@@ -268,8 +270,15 @@ class TurnRouter(FrameProcessor):
             await self.push_frame(frame, direction)
             await self._status(f"listening_{self.state.expected}")
             return
+        if isinstance(frame, VADUserStartedSpeakingFrame) and self._held is not None and self._flush_task is not None:
+            # More speech while words are held ("…inflammation in your" … "throat and some redness"):
+            # wait for its transcript instead of flushing the held part alone.
+            self._cancel_flush()
+            self._continuing = True
         if isinstance(frame, VADUserStoppedSpeakingFrame):
             self._vad_stop = self._clock()
+            if self._held is not None and self._continuing and self._flush_task is None:
+                self._flush_task = self.create_task(self._flush_later(STT_GRACE_SECS), name="flush_after_grace")
         if isinstance(frame, BotStoppedSpeakingFrame):
             await self.push_frame(frame, direction)
             await self._status(f"listening_{self.state.expected}")
@@ -296,8 +305,9 @@ class TurnRouter(FrameProcessor):
             held_text, held_lang, held_vad, held_at, prior = self._held
             self._cancel_flush()
             self._held = None
+            continuing, self._continuing = self._continuing, False
             same_speaker = self._lang_of(held_text, held_lang) == self._lang_of(text, language)
-            if same_speaker and self._clock() - held_at <= self._hold_secs:
+            if same_speaker and (continuing or self._clock() - held_at <= self._hold_secs):
                 text = join_fragments(held_text, text)
                 language = language or held_lang
             else:
@@ -321,7 +331,9 @@ class TurnRouter(FrameProcessor):
                 or decision.role_source in ("first_turn", "name") or word_count(text) > CONTEXT_MAX_WORDS):
             return decision, False
         words_lang = self._lang_of(text, decision.detected_lang)
-        understood = not result.unsure and words_lang == self.state.lang_of(other(hint))
+        # Only one way: the doctor saying something in the patient's language ("से आ", "मुँह खोलिए").
+        # Clear English is the doctor's; a polite "thank you" gives the translator no real clue.
+        understood = (not result.unsure and hint == "doctor" and words_lang == self.state.patient_lang)
         if not (result.unsure or understood):
             return decision, False
         logger.info(f"relabelling {text!r} {decision.role}->{hint} from the conversation")
@@ -336,10 +348,11 @@ class TurnRouter(FrameProcessor):
             self._flush_task.cancel()
         self._flush_task = None
 
-    async def _flush_later(self) -> None:
-        await asyncio.sleep(self._hold_secs)
+    async def _flush_later(self, delay: float | None = None) -> None:
+        await asyncio.sleep(self._hold_secs if delay is None else delay)
         held, self._held = self._held, None
         self._flush_task = None
+        self._continuing = False
         if held is not None:
             text, language, vad_stop, _, prior = held
             if prior is None and word_count(text) <= SHORT_WORDS:

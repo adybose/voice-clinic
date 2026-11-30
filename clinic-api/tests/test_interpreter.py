@@ -940,3 +940,47 @@ def test_saved_turns_carry_the_reason(api, engine, manager):
                    source_text="Blue thing the.", unsure=True, reason="words missing"))
         s.commit()
     assert api.post(f"/api/sessions/{sid}/stop", headers=h).json()["turns"][0]["reason"] == "words missing"
+
+
+async def test_hold_waits_while_the_speaker_continues():
+    import time as _t
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, ok("तो मुझे दिख रहा है कि आपके गले में सूजन और लाली है।"), [
+        T("So I can see that you have some inflammation in your"), SleepFrame(sleep=0.05),
+        VADUserStartedSpeakingFrame(), SleepFrame(sleep=0.25),  # longer than the hold window
+        VADUserStoppedSpeakingFrame(), SleepFrame(sleep=0.05), T("Throat and some redness."),
+        SleepFrame(sleep=0.1)], hold_secs=0.1, clock=_t.monotonic)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == [
+        "So I can see that you have some inflammation in your throat and some redness."]
+
+
+async def test_held_words_flush_after_the_grace_when_no_transcript_comes(monkeypatch):
+    import time as _t
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    from clinic_api.interpreter import processors
+    monkeypatch.setattr(processors, "STT_GRACE_SECS", 0.1)
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, ok("तो मुझे दिख रहा है कि आपको सूजन है"), [
+        T("So I can see that you have some inflammation in your"), SleepFrame(sleep=0.02),
+        VADUserStartedSpeakingFrame(), SleepFrame(sleep=0.1), VADUserStoppedSpeakingFrame(),
+        SleepFrame(sleep=0.3)], hold_secs=0.05, clock=_t.monotonic)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["So I can see that you have some inflammation in your"]
+    assert speaks(down) == ["तो मुझे दिख रहा है कि आपको सूजन है"]
+
+
+async def test_clear_english_thank_you_stays_the_doctors():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    state.expected = PATIENT
+    down, _ = await _router_run(state, _hinted({"Alright, thank you.": (False, "ठीक है, धन्यवाद।", "patient")}),
+                                [T("Alright, thank you.")])
+    t = turns(down)[0]
+    assert (t["role"], t["relayed"]) == ("doctor", True) and speaks(down) == ["ठीक है, धन्यवाद।"]
+
+
+def test_prompt_translates_sentences_cut_mid_way():
+    from clinic_api.interpreter.translate import system_prompt
+    assert "translate the words that are there without completing them" in system_prompt("en-IN", "hi-IN")

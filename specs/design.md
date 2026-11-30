@@ -462,3 +462,8 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **Unsure only when the meaning is unclear:** the prompt now says to set unsure only if the speaker's meaning can't be told (missing, garbled or contradictory words). Grammar slips, stray punctuation, repeated or filler words and pause joins are not reasons.
 - **`turns.reason`** stores why a turn was unsure or skipped; it is returned with saved turns and shown as a tooltip on "Asked to repeat" / "Not translated".
 
+### Interpreter: holding through a pause; English stays the doctor's (30 Nov 2026, 21:0x visit)
+- **The hold waits while the speaker continues:** if speech starts (VAD) while words are held, the hold timer stops. When that speech ends, a grace of `STT_GRACE_SECS` (3 s) allows for its transcript, which joins the held words even past the 2.5 s window. Before this, "…inflammation in your" was flushed alone while "throat and some redness" was still being recognised.
+- **Partial sentences are translated as far as they go**, without completing them. "Cut off" is only for words too few to carry meaning. The no-added-words guard and the ≤2-word fragment skip remain.
+- **"Understood, don't relay" is one-way:** it applies only to the doctor speaking the patient's language. Clear English is never moved to the patient by the translator's hint ("Alright, thank you." had been).
+
