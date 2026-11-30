@@ -89,3 +89,34 @@ export interface PrescriptionItem {
   food_relation: string;
   duration: string;
 }
+
+export type SessionKind = "consultation" | "prescription";
+
+export interface SessionStart {
+  session_id: number;
+  kind: SessionKind;
+  doctor_lang: LangCode;
+  patient_lang: LangCode;
+  connection_url: string;
+  ice_servers: string[];
+}
+
+export interface InterpreterTurn {
+  id: number;
+  role: "doctor" | "patient";
+  role_source?: string;
+  source_text: string;
+  translated_text: string | null;
+  unsure: boolean;
+  reason?: string;
+  source_lang?: LangCode;
+  target_lang?: LangCode;
+  stt_ms?: number | null;
+  translate_ms?: number | null;
+  tts_first_audio_ms?: number | null;
+  total_ms?: number | null;
+}
+
+export type InterpreterStatus =
+  | "idle" | "connecting" | "listening_doctor" | "listening_patient" | "translating"
+  | "speaking_to_patient" | "speaking_to_doctor";

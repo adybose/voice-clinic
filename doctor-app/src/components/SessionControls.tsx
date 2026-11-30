@@ -1,14 +1,102 @@
+import { useEffect, useRef, useState } from "react";
+import type { InterpreterClient, InterpreterFactory } from "../interpreter";
 import { langLabel, PATIENT_LANGS } from "../lang";
-import type { LangCode } from "../types";
+import type { InterpreterStatus, InterpreterTurn, LangCode, SessionKind } from "../types";
+import Transcript from "./Transcript";
+
+const STATUS_TEXT: Record<InterpreterStatus, string> = {
+  idle: "Ready. Tap Start, then speak first.",
+  connecting: "Connecting…",
+  listening_doctor: "Listening to doctor…",
+  listening_patient: "Listening to patient…",
+  translating: "Translating…",
+  speaking_to_patient: "Speaking to patient…",
+  speaking_to_doctor: "Speaking to doctor…",
+};
+
+/** Loads the Pipecat client only when a session starts, keeping it out of the main bundle. */
+const lazyInterpreter: InterpreterFactory = (events, audio) => {
+  let real: InterpreterClient | null = null;
+  return {
+    async start(...args) {
+      const { createInterpreter } = await import("../interpreter");
+      real = createInterpreter(events, audio);
+      return real.start(...args);
+    },
+    stop: async () => (real ? real.stop() : []),
+  };
+};
 
 interface Props {
+  appointmentId: number;
   doctorLang: LangCode;
   patientLang: LangCode;
   onPatientLang: (lang: LangCode) => void;
+  kind?: SessionKind;
+  factory?: InterpreterFactory;
 }
 
-/** FR-C2: doctor language from the profile, patient language from the booking (overridable). */
-export default function SessionControls({ doctorLang, patientLang, onPatientLang }: Props) {
+/** FR-C2..C7: one Start/Stop button for the hands-free interpreter, a status line and a live transcript. */
+export default function SessionControls({
+  appointmentId, doctorLang, patientLang, onPatientLang, kind = "consultation", factory = lazyInterpreter,
+}: Props) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const client = useRef<InterpreterClient | null>(null);
+  const [status, setStatus] = useState<InterpreterStatus>("idle");
+  const [running, setRunning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [turns, setTurns] = useState<InterpreterTurn[]>([]);
+
+  useEffect(() => () => void client.current?.stop().catch(() => undefined), []);
+
+  const start = async () => {
+    setError(null);
+    setTurns([]);
+    setBusy(true);
+    const c = factory(
+      {
+        onStatus: setStatus,
+        onTurn: (t) => setTurns((list) => [...list.filter((x) => x.id !== t.id), t]),
+        onTiming: (id, tts, total) =>
+          setTurns((list) => list.map((t) => (t.id === id ? { ...t, tts_first_audio_ms: tts, total_ms: total } : t))),
+        onError: setError,
+        onEnded: () => {
+          setRunning(false);
+          setStatus("idle");
+        },
+      },
+      audio.current!,
+    );
+    client.current = c;
+    try {
+      await c.start(appointmentId, kind, patientLang);
+      setRunning(true);
+      setStatus((s) => (s === "connecting" || s === "idle" ? "listening_doctor" : s));
+    } catch (e) {
+      client.current = null;
+      setStatus("idle");
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stop = async () => {
+    setBusy(true);
+    try {
+      const saved = await client.current?.stop();
+      if (saved && saved.length > 0) setTurns(saved); // stored turns carry final timings
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      client.current = null;
+      setRunning(false);
+      setStatus("idle");
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="panel" aria-labelledby="session-h">
       <h2 id="session-h">Interpreter</h2>
@@ -22,7 +110,7 @@ export default function SessionControls({ doctorLang, patientLang, onPatientLang
         </span>
         <label>
           <span className="label">Patient speaks</span>
-          <select value={patientLang} onChange={(e) => onPatientLang(e.target.value as LangCode)}>
+          <select value={patientLang} disabled={running || busy} onChange={(e) => onPatientLang(e.target.value as LangCode)}>
             {PATIENT_LANGS.map((l) => (
               <option key={l} value={l}>
                 {langLabel(l)}
@@ -31,10 +119,19 @@ export default function SessionControls({ doctorLang, patientLang, onPatientLang
           </select>
         </label>
       </div>
-      <button className="start" disabled>
-        Start
+      <button className={running ? "start stop" : "start"} disabled={busy} onClick={running ? stop : start}>
+        {busy ? (running ? "Stopping…" : "Starting…") : running ? "Stop" : "Start"}
       </button>
-      <p className="muted">The hands-free interpreter is added in M5.</p>
+      <p className={`status status-${status}`} role="status" aria-live="polite">
+        {STATUS_TEXT[status]}
+      </p>
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      <audio ref={audio} autoPlay playsInline />
+      <Transcript turns={turns} patientLang={patientLang} />
     </section>
   );
 }

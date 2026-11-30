@@ -132,7 +132,12 @@ export default function AppointmentDetailPage() {
       </section>
 
       {patientLang && (
-        <SessionControls doctorLang={a.language_pair.doctor} patientLang={patientLang} onPatientLang={setPatientLang} />
+        <SessionControls
+          appointmentId={a.id}
+          doctorLang={a.language_pair.doctor}
+          patientLang={patientLang}
+          onPatientLang={setPatientLang}
+        />
       )}
       <PrescriptionForm />
       <EventLog events={a.events} />
