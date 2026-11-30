@@ -114,12 +114,12 @@ export default function AppointmentDetailPage() {
         </button>
       </header>
 
-      <section className="panel">
-        <h2>Complaint</h2>
-        <p className="lead">
-          <Bilingual en={a.complaint_en} original={a.complaint_original} lang={plang} />
-        </p>
+      <section className="panel" aria-label="Patient details">
         <dl className="facts">
+          <dt>Complaint</dt>
+          <dd>
+            <Bilingual en={a.complaint_en} original={a.complaint_original} lang={plang} />
+          </dd>
           <dt>Since</dt>
           <dd>
             <Bilingual en={a.since_when_en} original={a.since_when} lang={plang} />

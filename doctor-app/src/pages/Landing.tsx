@@ -1,6 +1,5 @@
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { formatDay } from "../lang";
 import { useAsync } from "../useAsync";
 
 export default function Landing() {
@@ -16,7 +15,6 @@ export default function Landing() {
     <main className="page">
       <section className="hero">
         <h1>Today's roster</h1>
-        {data && <p className="muted">{formatDay(data.date, { weekday: "long", month: "long" })}</p>}
       </section>
 
       {data && (

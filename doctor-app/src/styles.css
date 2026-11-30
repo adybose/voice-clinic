@@ -523,16 +523,6 @@ button:disabled {
   margin-bottom: 16px;
 }
 
-.lead {
-  font-size: 1.15rem;
-  margin: 0 0 6px;
-}
-
-.original {
-  color: var(--muted);
-  margin: 0 0 12px;
-}
-
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -542,6 +532,7 @@ button:disabled {
 
 .facts dt {
   color: var(--muted);
+  padding-top: 1px;
 }
 
 .facts dd {

@@ -37,6 +37,7 @@ describe("landing", () => {
     expect(await screen.findByRole("link", { name: "City General Hospital" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Today's roster" })).toBeInTheDocument();
     expect(await screen.findAllByRole("button", { name: /^Dr\./ })).toHaveLength(3);
+    expect(screen.queryByText(/Monday, 30 November/)).not.toBeInTheDocument(); // date lives in the top bar only
     expect(document.querySelector(".clock")).not.toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "ENT" }));
@@ -143,13 +144,18 @@ describe("appointment page", () => {
     expect(await screen.findByRole("heading", { name: /Aditya Bose, 35 y/ })).toBeInTheDocument();
     expect(screen.getByText("आदित्य बोस")).toBeInTheDocument();
     expect(screen.queryByText("Dr. Vikram Shetty")).not.toBeInTheDocument();
-    for (const [en, orig] of [
+    // Complaint, Since and Current medicines are three labelled rows: English, then the patient's words.
+    const details = screen.getByRole("region", { name: "Patient details" });
+    const terms = within(details).getAllByRole("term").map((t) => t.textContent);
+    expect(terms).toEqual(["Complaint", "Since", "Current medicines"]);
+    const values = within(details).getAllByRole("definition");
+    for (const [i, [en, orig]] of [
       ["Sore throat.", "गले में दर्द है"],
       ["Since morning.", "सुबह से।"],
       ["No, only gargled.", "नहीं, बस गार्गिल किए थे।"],
-    ]) {
-      expect(screen.getByText(en!)).toBeInTheDocument();
-      expect(screen.getByText(orig!)).toHaveAttribute("lang", "hi-IN");
+    ].entries()) {
+      expect(within(values[i]!).getByText(en!)).toBeInTheDocument();
+      expect(within(values[i]!).getByText(orig!)).toHaveAttribute("lang", "hi-IN");
     }
 
     const select = screen.getByRole("combobox", { name: /Patient speaks/ });
