@@ -503,5 +503,5 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
   - The Post-visit menu node has get_prescription and ask_doctor (`_odia` in the Odia agent). It calls ask_doctor for every question, and the global rules forbid answering from the model's own knowledge.
   - `next = emergency` goes to the Emergency node without speaking; that node's text is the same as `EMERGENCY_SAY`.
   - The tools were updated in place: optional `name`, ask_doctor timeout 9 s, plus a delayed waiting line after 3.5 s.
-  - Measured: the red-flag check plus the answer take ~2.5–3 s.
+  - Expected time: the red-flag check (~1.2 s) plus the answer call (~1.5 s), about 3 s. Not yet measured on a live call.
 
