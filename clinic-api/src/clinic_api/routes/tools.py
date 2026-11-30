@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 from sqlmodel import Session
 
@@ -17,10 +17,10 @@ from clinic_api.ai.lang import ENGLISH, PATIENT_LANGS, detect_script, normalise_
 from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import Settings, get_settings
 from clinic_api.db import get_session
-from clinic_api.deps import get_gemini, get_now, get_sarvam
+from clinic_api.deps import get_gemini, get_now, get_sarvam, get_sms_sender
 from clinic_api.events import log_event
 from clinic_api.models import Appointment, DoctorQuestion, EventKind
-from clinic_api.notify.sms import queue_booking_sms
+from clinic_api.notify.sms import SmsSender, deliver_sms, queue_booking_sms
 from clinic_api.phone import normalise_phone
 
 router = APIRouter(prefix="/api/tools", tags=["dograh-tools"])
@@ -215,11 +215,13 @@ async def check_red_flags(
 @router.post("/book_appointment")
 async def book_appointment(
     req: BookRequest,
+    background: BackgroundTasks,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
     gemini: GeminiClient = Depends(get_gemini),
     sarvam: SarvamClient = Depends(get_sarvam),
     now: datetime = Depends(get_now),
+    sms_sender: SmsSender | None = Depends(get_sms_sender),
 ) -> dict:
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
@@ -278,7 +280,8 @@ async def book_appointment(
     session.add(appt)
     session.commit()
     session.refresh(appt)
-    queue_booking_sms(session, settings, patient, appt, doctor, slot)
+    sms_event = queue_booking_sms(session, settings, patient, appt, doctor, slot)
+    background.add_task(deliver_sms, sms_event.id, sms_sender)
     out = _booking_out(booking.Upcoming(appt, slot, doctor), lang, settings, today, already=False)
     _log_tool(session, "book_appointment", t0, req.model_dump(), {**out, "triage_source": result.source})
     return out

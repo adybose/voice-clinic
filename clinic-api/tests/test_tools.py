@@ -8,13 +8,13 @@ from sqlmodel import Session, select
 from clinic_api import triage
 from clinic_api.ai.lang import detect_script
 from clinic_api.config import get_settings
-from clinic_api.deps import get_gemini, get_now, get_sarvam
+from clinic_api.deps import get_gemini, get_now, get_sarvam, get_sms_sender
 from clinic_api.models import (
     Appointment, Doctor, DoctorQuestion, EventLog, Patient, Prescription, Slot,
 )
 from clinic_api.seed import reset_and_seed
 
-from .fakes import FakeGemini, FakeSarvam
+from .fakes import FakeGemini, FakeSarvam, FakeSmsSender
 
 IST = ZoneInfo("Asia/Kolkata")
 TODAY = date(2026, 11, 30)
@@ -31,7 +31,7 @@ def gm(prompt):
 @pytest.fixture
 def ai():
     triage.clear_cache()
-    return {"gemini": FakeGemini(gm), "sarvam": FakeSarvam()}
+    return {"gemini": FakeGemini(gm), "sarvam": FakeSarvam(), "sms": FakeSmsSender()}
 
 
 @pytest.fixture
@@ -44,6 +44,7 @@ def api(engine, settings, ai):
         get_gemini: lambda: ai["gemini"],
         get_sarvam: lambda: ai["sarvam"],
         get_now: lambda: NOW,
+        get_sms_sender: lambda: ai["sms"],
     })
     with TestClient(app) as c:
         yield c
@@ -126,7 +127,8 @@ def test_normal_booking(api, engine, ai):
         assert (p.phone, p.name, p.age, p.language) == (PHONE, "रमेश", 34, "hi-IN")
 
     sms = events(engine, "sms")
-    assert len(sms) == 1 and sms[0]["status"] == "pending" and sms[0]["to"] == PHONE
+    assert len(sms) == 1 and sms[0]["status"] == "sent" and sms[0]["to"] == PHONE
+    assert sms[0]["sid"].startswith("SM") and ai["sms"].sent == [(PHONE, sms[0]["text"])]
     assert "टोकन नंबर 1" in sms[0]["text"] and "9:00" in sms[0]["text"]
     tools = events(engine, "tool")
     assert tools[-1]["tool"] == "book_appointment" and "latency_ms" in tools[-1]
@@ -327,3 +329,27 @@ def test_ask_doctor_unknown_caller_creates_patient(api, engine):
     assert detect_script(r["say"]) == "od-IN"
     with Session(engine) as s:
         assert s.exec(select(Patient)).one().language == "od-IN"
+
+
+def test_sms_failure_keeps_text_in_event_log(api, engine, ai):
+    from twilio.base.exceptions import TwilioRestException
+    ai["sms"].error = TwilioRestException(400, "/Messages", "The number is unverified.", code=21608, method="POST")
+    out = book(api)
+    assert out["booked"] is True  # a failed SMS never fails the booking
+    sms = events(engine, "sms")
+    assert sms[0]["status"] == "failed" and "21608" in sms[0]["error"]
+    assert "टोकन नंबर 1" in sms[0]["text"]
+
+
+def test_sms_not_configured(api, engine):
+    from clinic_api.main import app
+    app.dependency_overrides[get_sms_sender] = lambda: None
+    book(api)
+    sms = events(engine, "sms")
+    assert sms[0]["status"] == "failed" and sms[0]["error"] == "Twilio is not configured"
+
+
+def test_already_booked_sends_no_second_sms(api, engine, ai):
+    book(api)
+    book(api)
+    assert len(events(engine, "sms")) == 1 and len(ai["sms"].sent) == 1

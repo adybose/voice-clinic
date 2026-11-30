@@ -20,7 +20,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 
 ## M3 Phone line and SMS
 - [ ] **T3.1 [HUMAN]** Restart check: after `start-dograh.sh`, run `scripts/update-twilio-webhook.sh`; place a real call (inbound if possible, otherwise an outbound test call to the user's verified mobile).
-- [ ] **T3.2 SMS.** `notify/sms.py` sends through Twilio REST in the patient's script; on failure logs the full text to `event_log` (kind `sms`). FR-B7. **Check:** test with mocked Twilio for success and failure paths.
+- [x] **T3.2 SMS.** `notify/sms.py` sends through Twilio REST in the patient's script; on failure logs the full text to `event_log` (kind `sms`). FR-B7. **Check:** test with mocked Twilio for success and failure paths.
 
 ## M4 Doctor app shell
 - [ ] **T4.1 Scaffold** Vite + React + TypeScript PWA in `doctor-app/`: proxy `/api` to 8100, `server.allowedHosts` for `*.trycloudflare.com`, manifest, large touch targets, works on a tablet. **Check:** `npm run build` passes.

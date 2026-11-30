@@ -24,3 +24,15 @@ class FakeSarvam:
     async def translate(self, text, source, target, **kwargs):
         self.calls.append((text, source, target))
         return f"EN[{text}]"
+
+
+class FakeSmsSender:
+    def __init__(self, error: Exception | None = None):
+        self.error = error
+        self.sent = []
+
+    def send(self, to, body):
+        if self.error:
+            raise self.error
+        self.sent.append((to, body))
+        return f"SM{len(self.sent):032d}"
