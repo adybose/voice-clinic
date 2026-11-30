@@ -19,7 +19,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 - [x] **T2.4 [HUMAN]** Publish the draft in the Dograh UI and assign `clinic-inbound` to the phone number. Test by browser call in Hindi and Odia, including one red-flag complaint. **Check:** appointment rows created; emergency call creates no booking.
 
 ## M3 Phone line and SMS
-- [ ] **T3.1 [HUMAN]** Restart check: after `start-dograh.sh`, run `scripts/update-twilio-webhook.sh`; place a real call (inbound if possible, otherwise an outbound test call to the user's verified mobile).
+- [x] **T3.1 [HUMAN]** Restart check: after `start-dograh.sh`, run `scripts/update-twilio-webhook.sh`; place a real call (inbound if possible, otherwise an outbound test call to the user's verified mobile).
 - [x] **T3.2 SMS.** `notify/sms.py` sends through Twilio REST in the patient's script; on failure logs the full text to `event_log` (kind `sms`). FR-B7. **Check:** test with mocked Twilio for success and failure paths.
 
 ## M4 Doctor app shell
