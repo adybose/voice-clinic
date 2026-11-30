@@ -138,3 +138,7 @@ Fallbacks: Dograh's in-browser test call if the phone line fails, and the doctor
 - [`specs/design.md`](specs/design.md): architecture and the implementation decisions (these override older text)
 - [`specs/setup-runbook.md`](specs/setup-runbook.md): step-by-step setup
 - [`specs/tasks.md`](specs/tasks.md): build plan and progress
+
+## License
+
+[MIT](LICENSE)
