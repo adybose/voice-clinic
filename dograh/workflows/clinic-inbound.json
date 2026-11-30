@@ -1,7 +1,7 @@
 {
   "name": "clinic-inbound",
   "workflow_id": 5,
-  "saved_version": "draft v3 (households: always ask the patient's name); v2 published 30 Nov; v1 = starter",
+  "saved_version": 4,
   "model_config": "clinic-hindi (Sarvam STT auto-detect, Sarvam TTS hi-IN, gemini-3.6-flash)",
   "source": "clinic-inbound.ts",
   "pre_call_fetch": {
@@ -39,7 +39,10 @@
       "category": "http_api",
       "method": "POST",
       "url": "http://host.docker.internal:8100/api/tools/get_prescription",
-      "filler": "जी, एक सेकंड।"
+      "filler": "जी, एक सेकंड।",
+      "optional_params": [
+        "name"
+      ]
     },
     {
       "name": "ask_doctor",
@@ -47,7 +50,19 @@
       "category": "http_api",
       "method": "POST",
       "url": "http://host.docker.internal:8100/api/tools/ask_doctor",
-      "filler": "जी, एक सेकंड।"
+      "filler": "जी, एक सेकंड, पर्ची देख रहे हैं।",
+      "optional_params": [
+        "name"
+      ],
+      "required_params": [
+        "question",
+        "language"
+      ],
+      "timeout_ms": 9000,
+      "delayed_filler": {
+        "after_ms": 3500,
+        "text": "बस थोड़ा सा और रुकिए।"
+      }
     },
     {
       "name": "transfer_to_odia_agent",
@@ -68,7 +83,7 @@
     "Greeting (start)",
     "Red flag check",
     "Details",
-    "Post-visit menu (stub until M7)",
+    "Post-visit menu (get_prescription, ask_doctor)",
     "Emergency (end)",
     "Goodbye (end)"
   ],
@@ -81,6 +96,8 @@
     "patient_name (only when one person uses the phone)",
     "patient_age",
     "patient_language",
-    "upcoming_say"
+    "upcoming_say",
+    "rx_patient_name",
+    "greeting_say (the Hindi agent's greeting)"
   ]
 }

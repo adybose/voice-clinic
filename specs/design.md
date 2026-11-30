@@ -484,3 +484,24 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 ### Interpreter: words addressing the doctor (30 Nov 2026)
 - A short utterance (≤8 words) that begins or ends by addressing the doctor ("Thank you, doctor.", "Okay doctor, …", "डॉक्टर साहब, …", "ଡକ୍ଟର ବାବୁ, …", "sir", "ma'am") is the patient's (`role_source="addresses_doctor"`), even after a long pause. It mirrors the doctor addressing the patient by name. "The doctor will…" (after an article/possessive) doesn't count, and the first turn is always the doctor's. In English the doctor understood it, so it is shown and not relayed. A plain "Thank you" / "You're welcome" follows the language rule.
 
+### Post-visit line (M7, 30 Nov 2026)
+- **Greeting by name with the menu (FR-V1):** `pre_call` returns `greeting_say`, fixed Hindi text built in `speech.greeting_say`. The Hindi agent's Start Call greeting is now just `{{greeting_say}}`.
+  - New or known callers get the old greeting, naming the caller when one person uses the phone.
+  - A `post_visit` caller hears whose prescription is ready ("आपकी" or "Ruby जी की"), then three choices: hear it, ask the doctor something, or book a new visit.
+  - `pre_call` also returns `rx_patient_name`.
+  - Dograh speaks a missing template variable out loud (docs: Start Call), as it already did for `{{hospital_name}}`, so the greeting depends on the pre-call fetch. That fetch is local and takes ~10 ms. The Odia agent keeps its own Start Call greeting, which is only used for direct calls; hand-offs use the introduction.
+- **Read-back (FR-V2):** `get_prescription` takes an optional `name`.
+  - Without a name: the only person on the phone with a finalised prescription. When several have one, it returns `needs_name: true` and asks "किसकी पर्ची सुननी है? Aditya, Ruby, किसकी?".
+  - The intro names the patient only on a shared phone ("Ruby जी के लिए डॉक्टर ने यह लिखा है।").
+  - The read-back text is the saved `patient_lang_text`, which already ends with the follow-up visit.
+- **Questions (FR-V3), `ask_doctor` = answer or pass on (`postvisit.py`):**
+  1. Red flags first (`triage.classify`, which also gives the English question). An emergency returns the fixed emergency advice with `next: emergency`, marks the question `urgent`, and logs an emergency event.
+  2. With a finalised prescription, one Gemini live JSON call `{answerable, answer}`. It sees only the saved record: the doctor's English lines (`rx.prescription_lines`), the patient-language text, and the visit summary in both languages. It may answer only what the record states, in plain words, respectful form, never adding advice. The answer must be in the patient's script. It is spoken as "पर्ची में लिखा है: … और कुछ पूछना है?" and stored on the question (`status = answered`, `answer_given`), so the doctor sees what was said.
+  3. Anything else (not in the record, wrong script, Gemini down, no prescription) is `open` for the doctor, with the existing "sent to the doctor" line.
+  - New nullable columns `doctor_questions.answer_given` and `urgent`; new status `closed` (the doctor marked it done).
+- **Dograh (drafts v4 of workflows 5 and 4):**
+  - The Post-visit menu node has get_prescription and ask_doctor (`_odia` in the Odia agent). It calls ask_doctor for every question, and the global rules forbid answering from the model's own knowledge.
+  - `next = emergency` goes to the Emergency node without speaking; that node's text is the same as `EMERGENCY_SAY`.
+  - The tools were updated in place: optional `name`, ask_doctor timeout 9 s, plus a delayed waiting line after 3.5 s.
+  - Measured: the red-flag check plus the answer take ~2.5–3 s.
+
