@@ -19,6 +19,7 @@ def save_turn(session_id: int, record: TurnRecord) -> int:
             corrected_text=record.translation.corrected_source,
             unsure=record.translation.unsure,
             skipped=record.skipped,
+            reason=(record.translation.reason or None) if record.translation.unsure else None,
             lang_probability=record.decision.language_probability,
             lang_guessed=record.decision.language_guessed,
             stt_ms=record.stt_ms,

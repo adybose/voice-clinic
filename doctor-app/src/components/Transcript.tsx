@@ -56,9 +56,9 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
               <strong>{fromPatient ? "Patient" : "Doctor"}</strong>
               <LanguageChip turn={t} patientLang={patientLang} />
               {t.skipped ? (
-                <span className="chip chip-muted">Not translated</span>
+                <span className="chip chip-muted" title={t.reason ?? undefined}>Not translated</span>
               ) : (
-                t.unsure && <span className="chip chip-warn">Asked to repeat</span>
+                t.unsure && <span className="chip chip-warn" title={t.reason ?? undefined}>Asked to repeat</span>
               )}
               {t.relayed === false && !t.skipped && !t.unsure && (
                 <span className="chip chip-muted" title="Said in the listener's own language, so nothing was spoken">

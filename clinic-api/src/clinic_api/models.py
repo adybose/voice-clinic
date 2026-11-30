@@ -155,6 +155,7 @@ class Turn(Timestamped, table=True):
     corrected_text: str | None = None  # the intended words when the transcript had a clear mishearing
     unsure: bool = False
     skipped: bool | None = None  # short or cut-off and unclear: shown "Not translated", nothing spoken
+    reason: str | None = None  # why the translator was unsure (or why the turn was skipped)
     lang_probability: float | None = None  # Sarvam's language_probability for this utterance
     lang_guessed: bool | None = None  # the language is a guess (script and code disagree, or low probability)
     stt_ms: int | None = None

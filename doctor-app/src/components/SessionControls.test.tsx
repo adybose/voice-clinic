@@ -221,4 +221,13 @@ describe("patient speaking another language", () => {
     expect(screen.getByText("Open your mouth.")).toBeInTheDocument();
     expect(screen.getByText("Not relayed")).toBeInTheDocument();
   });
+
+  it("explains why a turn was not translated in a tooltip", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn({ id: 4, role: "doctor", source_text: "Blue thing the.", translated_text: null,
+      unsure: true, reason: "words missing" }));
+    expect(screen.getByText("Asked to repeat")).toHaveAttribute("title", "words missing");
+  });
 });

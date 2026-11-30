@@ -750,15 +750,15 @@ async def test_session_16_replay_no_repeat_requests():
     state.turns_seen = 1
 
     def tr(text):
-        return Translation("", True, "incomplete", "gemini", 600) if text.endswith(("have.", "just.")) else ok("ठीक।")
+        return Translation("", True, "incomplete", "gemini", 600) if text.endswith(("have", "just")) else ok("ठीक।")
     down, saved = await _router_run(state, tr, [
         T("Stick your tongue out, say ah."), T("Aaaaa."),
         T("Hmm, it seems like you have."), T("Some throat infection."),
         T("No, no, nothing to worry about. I'll just."), T("Just give you few medicines."),
         SleepFrame(sleep=0.15)], hold_secs=1)
     assert [x[1] for x in saved if isinstance(x, tuple)] == [
-        "Stick your tongue out, say ah.", "it seems like you have. Some throat infection.",
-        "No, no, nothing to worry about. I'll just. Just give you few medicines."]
+        "Stick your tongue out, say ah.", "it seems like you have some throat infection.",
+        "No, no, nothing to worry about. I'll just just give you few medicines."]
     assert not any("repeat" in t.lower() for t in speaks(down))
 
 
@@ -906,3 +906,37 @@ async def test_very_low_confidence_never_asks_to_repeat():
     f.result = {"language_probability": 0.2}
     down, _ = await _router_with_terms(state, Translation("", True, "unclear", "gemini", 500), [f, SleepFrame(sleep=0.15)])
     assert speaks(down) == [] and turns(down)[0]["skipped"] is True
+
+
+def test_join_fragments_cleanly():
+    from clinic_api.interpreter.processors import join_fragments
+    assert join_fragments("You take them for 5 days and.", "You'll be fine again.") == \
+        "You take them for 5 days and you'll be fine again."
+    assert join_fragments("मैं आपको कुछ।", "दवाइयाँ दूँगा।") == "मैं आपको कुछ दवाइयाँ दूँगा।"
+    assert join_fragments("Take it.", "I'll check.") == "Take it. I'll check."
+    assert join_fragments("So I'll just.", "I think rest.") == "So I'll just I think rest."
+
+
+async def test_turn_227_replay_joins_cleanly_and_translates_once():
+    state = TurnState("en-IN", "od-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, ok("ଆପଣ ଏହାକୁ ପାଞ୍ଚ ଦିନ ଖାଆନ୍ତୁ।"),
+                                    [T("You take them for 5 days and."), T("You'll be fine again.")], hold_secs=1)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["You take them for 5 days and you'll be fine again."]
+
+
+def test_prompt_keeps_unsure_for_unclear_meaning_only():
+    from clinic_api.interpreter.translate import system_prompt
+    p = system_prompt("en-IN", "hi-IN")
+    assert "only if you cannot tell what the speaker meant" in p and "stray punctuation" in p
+
+
+def test_saved_turns_carry_the_reason(api, engine, manager):
+    appt = book(api)["appointment_id"]
+    h = login(api, "ananya.rao@testhospital.example")
+    sid = api.post(f"/api/appointments/{appt}/sessions", json={}, headers=h).json()["session_id"]
+    with Session(engine) as s:
+        s.add(Turn(session_id=sid, role="doctor", role_source="alternation", detected_lang="en-IN",
+                   source_text="Blue thing the.", unsure=True, reason="words missing"))
+        s.commit()
+    assert api.post(f"/api/sessions/{sid}/stop", headers=h).json()["turns"][0]["reason"] == "words missing"

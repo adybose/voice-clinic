@@ -53,7 +53,9 @@ def system_prompt(src: str, dst: str, text: str | None = None) -> str:
         f"Use simple spoken {d} for a person with little schooling, respectful form, no English words "
         f"(unless {d} is English), numbers as words when natural. {terms}"
         "Never add, answer, advise or explain: output only the translation of what was said. "
-        "If the input is unclear, cut off or you are not confident, set unsure=true and give the reason."
+        "Set unsure=true only if you cannot tell what the speaker meant (words missing, garbled or "
+        "contradictory) and give a short reason. Small grammar slips, stray punctuation, repeated or filler words "
+        "and a sentence joined across a pause are not reasons: translate the meaning."
     )
 
 

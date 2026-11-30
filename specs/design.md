@@ -457,3 +457,8 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - A patient's long "aaaaaa" came back from Sarvam as our own Hindi key-term list ("खांसी, जुकाम, गले में दर्द, …"), with `language_probability` 0.146. With no words in the audio, the recogniser read back its hints. `keyterms.echoes_keyterms` drops a transcript of 3 or more comma/danda-separated pieces when 60% or more of them are exact hint terms; there is no turn, no translation and nothing spoken.
 - **Very low recognition confidence** (`language_probability` < 0.3) combined with an unsure translation is skipped quietly; it never asks to repeat.
 
+### Interpreter: clean joins and a narrower "unsure" (30 Nov 2026, session 21)
+- **Clean joins:** a held cut-off is joined without its trailing full stop, and an English next part is lower-cased (`join_fragments`). Session 21: "…5 days and." + "You'll be fine again." had become "…and. You'll be fine again.", which the translator flagged as unsure; the doctor was asked to repeat a clear sentence.
+- **Unsure only when the meaning is unclear:** the prompt now says to set unsure only if the speaker's meaning can't be told (missing, garbled or contradictory words). Grammar slips, stray punctuation, repeated or filler words and pause joins are not reasons.
+- **`turns.reason`** stores why a turn was unsure or skipped; it is returned with saved turns and shown as a tooltip on "Asked to repeat" / "Not translated".
+

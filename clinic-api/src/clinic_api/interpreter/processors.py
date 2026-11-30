@@ -182,6 +182,19 @@ def strip_fillers(text: str) -> str:
     return " ".join(words)
 
 
+def join_fragments(held: str, text: str) -> str:
+    """'You take them for 5 days and.' + 'You'll be fine again.' ->
+    'You take them for 5 days and you'll be fine again.' (no stray full stop inside)."""
+    held, text = held.rstrip(), text.strip()
+    if not is_unfinished(held):
+        return f"{held} {text}"
+    held = held.rstrip(".।")
+    first = text.split(" ", 1)[0]
+    if first[:1].isascii() and first[:1].isupper() and first not in ("I",) and not first.startswith(("I'", "I’")):
+        text = text[:1].lower() + text[1:]
+    return f"{held} {text}"
+
+
 def _probability(frame) -> float | None:
     """Sarvam's language_probability from the STT result, when present."""
     result = getattr(frame, "result", None)
@@ -285,7 +298,7 @@ class TurnRouter(FrameProcessor):
             self._held = None
             same_speaker = self._lang_of(held_text, held_lang) == self._lang_of(text, language)
             if same_speaker and self._clock() - held_at <= self._hold_secs:
-                text = f"{held_text} {text}"
+                text = join_fragments(held_text, text)
                 language = language or held_lang
             else:
                 # Another language means another speaker: the held words go on their own
