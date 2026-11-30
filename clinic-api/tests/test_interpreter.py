@@ -67,7 +67,9 @@ def test_another_indian_language_is_the_patient_translated_from_what_was_heard()
     s = TurnState("en-IN", "hi-IN")
     s.turns_seen = 1  # mid-conversation
     d = s.decide("ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", "od-IN")
-    assert (d.role, d.role_source, d.speaker_lang, d.listener_lang) == (PATIENT, "other_language", "od-IN", "en-IN")
+    # "ଡକ୍ଟର ବାବୁ" addresses the doctor; either way it is the patient, translated from Odia.
+    assert (d.role, d.speaker_lang, d.listener_lang) == (PATIENT, "od-IN", "en-IN")
+    assert s.decide("ଆଉ କିଛି ଅଛି?", "od-IN").role_source == "other_language"
     assert s.repeat_line(d).startswith("କ୍ଷମା")  # a repeat request in the language heard
     k = TurnState("kn-IN", "od-IN")
     k.turns_seen = 1
@@ -1141,3 +1143,32 @@ def test_partial_note_in_the_input():
     from clinic_api.interpreter.translate import PARTIAL_NOTE, build_input
     assert PARTIAL_NOTE in build_input("And you'll be fine in.", "doctor", [], partial=True)
     assert PARTIAL_NOTE not in build_input("And you'll be fine.", "doctor", [])
+
+
+
+@pytest.mark.parametrize("text,lang,role", [
+    ("Thank you, doctor.", "en-IN", PATIENT), ("Okay doctor, thank you.", "en-IN", PATIENT),
+    ("डॉक्टर साहब, धन्यवाद।", "hi-IN", PATIENT), ("Thanks ma'am.", "en-IN", PATIENT),
+    ("Thank you.", "en-IN", DOCTOR), ("You're welcome.", "en-IN", DOCTOR),
+    ("The doctor will see you.", "en-IN", DOCTOR),
+    ("The doctor at the front desk will give you the slip for the test.", "en-IN", DOCTOR),
+])
+def test_words_addressing_the_doctor_mark_the_patient(text, lang, role):
+    s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 3
+    s.expected = DOCTOR  # a long pause after the doctor's last words
+    assert s.decide(text, lang, 1.0).role == role
+
+
+def test_first_turn_is_never_the_patient_by_address():
+    s = TurnState("en-IN", "hi-IN")
+    assert s.decide("Doctor here, what's the problem?", "en-IN").role_source == "first_turn"
+
+
+async def test_thank_you_doctor_is_the_patient_and_not_relayed():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 3
+    down, _ = await _router_run(state, ok("Thank you, doctor."), [T("Thank you, doctor.")])
+    t = turns(down)[0]
+    assert (t["role"], t["role_source"], t["relayed"]) == ("patient", "addresses_doctor", False)
+    assert speaks(down) == []

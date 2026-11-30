@@ -481,3 +481,6 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **Long cut-offs translated as far as they go:** a held sentence of ≥4 words that nobody continued is translated with `partial=True` (the input asks for the words exactly as they are, ending with "…", never unsure for being incomplete). Example: "And you'll be fine in." (the recogniser dropped "3-5 days").
 - **App:** "heard: …" is shown only when it is in the same script as the shown words; otherwise it is a tooltip ("Recognised as: से आ।").
 
+### Interpreter: words addressing the doctor (30 Nov 2026)
+- A short utterance (≤8 words) that begins or ends by addressing the doctor ("Thank you, doctor.", "Okay doctor, …", "डॉक्टर साहब, …", "ଡକ୍ଟର ବାବୁ, …", "sir", "ma'am") is the patient's (`role_source="addresses_doctor"`), even after a long pause. It mirrors the doctor addressing the patient by name. "The doctor will…" (after an article/possessive) doesn't count, and the first turn is always the doctor's. In English the doctor understood it, so it is shown and not relayed. A plain "Thank you" / "You're welcome" follows the language rule.
+

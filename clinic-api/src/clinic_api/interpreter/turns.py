@@ -18,6 +18,15 @@ CONFIDENT = 0.75  # Sarvam language_probability at or above this counts as "spok
 # Said after the patient's name only by someone else (the doctor): "Aditya ji", "Mr. Aditya".
 HONORIFICS = {"ji", "jee", "babu", "sahab", "saheb", "mr", "mrs", "shri", "sri", "जी", "बाबू", "साहब", "श्री", "ଜୀ", "ବାବୁ"}
 TITLES_BEFORE = {"mr", "mrs", "shri", "sri", "श्री"}
+# Said to the doctor, so only by the patient ("Thank you, doctor", "डॉक्टर साहब, …").
+DOCTOR_ADDRESS = {
+    "doctor", "doc", "sir", "ma'am", "maam", "madam",
+    "डॉक्टर", "डाक्टर", "डॉक्टरजी", "सर", "मैडम",
+    "ଡାକ୍ତର", "ଡକ୍ଟର", "ଡାକ୍ତରବାବୁ", "ସାର୍", "ମ୍ୟାଡାମ୍",
+}
+ADDRESS_HONORIFICS = {"sahab", "saheb", "ji", "babu", "साहब", "जी", "बाबू", "ବାବୁ"}
+NOT_VOCATIVE = {"the", "a", "your", "my", "this", "that", "our", "उस", "इस", "आपके", "मेरे"}  # "the doctor will…"
+ADDRESS_MAX_WORDS = 8
 
 # Fixed "please repeat" lines, spoken to the same speaker in their own language.
 REPEAT_LINE = {
@@ -70,6 +79,22 @@ class TurnState:
         self.turns_seen = 0
         self._name_keys = [k for k in (name_key(n) for n in patient_names if n) if k]
 
+    @staticmethod
+    def addresses_doctor(text: str) -> bool:
+        """'Thank you, doctor.', 'Okay doctor, thank you.', 'डॉक्टर साहब, धन्यवाद।': a short
+        utterance that begins or ends by addressing the doctor."""
+        words = [w.lower() for w in re.split(r"[\s,.!?।॥:;\"()-]+", text) if w]
+        if not words or len(words) > ADDRESS_MAX_WORDS:
+            return False
+        while len(words) > 1 and words[-1] in ADDRESS_HONORIFICS:
+            words.pop()
+        for i in {0, 1, len(words) - 2, len(words) - 1}:
+            if 0 <= i < len(words) and words[i] in DOCTOR_ADDRESS:
+                if i > 0 and words[i - 1] in NOT_VOCATIVE:
+                    continue
+                return True
+        return False
+
     def addresses_patient(self, text: str) -> bool:
         """'Aditya ji', 'आदित्य जी', 'Mr. Aditya', 'Aditya babu': the patient's name with an honorific."""
         if not self._name_keys:
@@ -102,6 +127,8 @@ class TurnState:
             role, source = DOCTOR, "first_turn"
         elif self.addresses_patient(transcript):
             role, source = DOCTOR, "name"
+        elif self.addresses_doctor(transcript):
+            role, source = PATIENT, "addresses_doctor"
         elif (follow_on in (DOCTOR, PATIENT) and len(transcript.split()) <= FOLLOW_ON_WORDS
               and (follow_on == PATIENT or detected in (None, self.doctor_lang))):
             # Started before the previous turn's translation was played: the same person
