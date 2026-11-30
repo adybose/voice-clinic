@@ -9,7 +9,7 @@ from sqlmodel import Session
 
 from clinic_api.config import get_settings
 from clinic_api.db import get_session, init_db
-from clinic_api.routes import admin, tools
+from clinic_api.routes import admin, doctor, tools
 
 
 @asynccontextmanager
@@ -40,6 +40,7 @@ def create_app() -> FastAPI:
 
     app.include_router(admin.router)
     app.include_router(tools.router)
+    app.include_router(doctor.router)
     return app
 
 

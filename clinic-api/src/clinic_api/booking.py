@@ -2,7 +2,7 @@
 patients (a family sharing a phone); a person is identified by phone + name."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, update
@@ -160,11 +160,14 @@ def claim_earliest_slot(session: Session, department: str, now: datetime) -> tup
     return None
 
 
+def local_day_bounds(day: date, tz: str) -> tuple[datetime, datetime]:
+    """Start and end (UTC) of one local calendar day."""
+    start = datetime.combine(day, time(0), tzinfo=ZoneInfo(tz)).astimezone(UTC)
+    return start, start + timedelta(days=1)
+
+
 def next_token(session: Session, doctor_id: int, slot_start: datetime, tz: str) -> int:
-    zone = ZoneInfo(tz)
-    day = slot_start.astimezone(zone).date()
-    start = datetime.combine(day, time(0), tzinfo=zone).astimezone(UTC)
-    end = start + timedelta(days=1)
+    start, end = local_day_bounds(slot_start.astimezone(ZoneInfo(tz)).date(), tz)
     count = session.exec(
         select(func.count())
         .select_from(Appointment)
