@@ -351,3 +351,41 @@ Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 5543
 
   Translation stays the largest part; this is T5.4.
 
+### Interpreter latency (T5.4, 30 Nov 2026)
+**Before.** Real sessions, relayed turns:
+
+| Session | Turns | Total avg | Turns ≤ 2.5 s |
+| --- | --- | --- | --- |
+| 4 | 21 | 3.18 s | 3 |
+| 5 | 19 | 2.74 s | 4 |
+| 6 | 6 | 2.71 s | 1 |
+
+The budget was ~0.8 s silence + ~0.55 s STT + ~1.2 s translation + ~0.21 s TTS.
+
+**Translation benchmark** (`bash scripts/bench-translate.sh`: the user's last 20 utterances, 2 runs each):
+
+| Option | Median | p90 |
+| --- | --- | --- |
+| A: gemini-3.6-flash, new connection per call, full glossary (old behaviour) | 1124 ms | 1515 ms |
+| B: same with keep-alive | 1003 ms | 1346 ms |
+| C: keep-alive + glossary trimmed to the terms in the utterance | 1002 ms | 1443 ms |
+| D: gemini-3.1-flash-lite, keep-alive, trimmed | 911 ms | 1271 ms |
+| E: Sarvam translate formal | 706 ms | 858 ms |
+
+Decisions:
+- Keep-alive: adopted. One `httpx.AsyncClient` per session, warmed with a `models/{model}` GET at pipeline start and closed when the pipeline finishes.
+- Trimmed glossary: kept (shorter prompt, same speed).
+- Model: stays gemini-3.6-flash. Flash-Lite is only ~90 ms faster (under the 250 ms bar) and slightly less natural.
+- Sarvam: rejected for live turns. It gave a feminine first person for a male doctor (दूँगी), "गरगली करती हैं", "any other doctors?" and "टैबलेट". It stays the outage fallback only.
+- The benchmark also showed Gemini defaulting to a male first person (सकता, दूँगा), so the translator now gets the speaker's gender ("The doctor speaking is a woman: …").
+- **Streaming:** not done. Recorded turns are almost all one sentence (11–55 characters), so sentence-by-sentence streaming would save little for its complexity; revisit if long explanations (prescription sessions, M6) show long translate times.
+
+**End-of-turn silence** (`scripts/check-interpreter.sh`, with an extra sentence spoken with a 0.5 s mid-sentence pause):
+
+| VAD stop | Turn totals |
+| --- | --- |
+| 0.8 s | 2487, 2443, 2875, 2425 ms |
+| 0.6 s | 3084 (slow first STT, 1.23 s), 2228, 2118, 2138 ms |
+
+Translation is now 0.84–1.02 s. The paused sentence split into two complete instructions at both settings. Default: `INTERPRETER_VAD_STOP_SECS=0.6`.
+

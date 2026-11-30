@@ -22,14 +22,21 @@ from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import get_settings
 
 BASE, EMAIL, PASSWORD, APPOINTMENT = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
-CLIPS = [("en-IN", "What is the problem? Since when do you have it?"), ("hi-IN", "मुझे दो दिन से गले में दर्द है।")]
+# (language, text, silence after in seconds). The last doctor line has a short
+# mid-sentence pause, to check that it is not split into two turns.
+CLIPS = [
+    ("en-IN", "What is the problem? Since when do you have it?", 9),
+    ("hi-IN", "मुझे दो दिन से गले में दर्द है।", 9),
+    ("en-IN", "So take this tablet,", 0.5),
+    ("en-IN", "twice a day after food.", 9),
+]
 
 
 async def make_conversation(folder: Path) -> Path:
-    """English question and Hindi answer from Sarvam TTS, with silences for the translations."""
+    """Sarvam TTS clips joined with silences (time for the translations to play)."""
     client = SarvamClient(get_settings())
     paths = []
-    for i, (lang, text) in enumerate(CLIPS):
+    for i, (lang, text, _) in enumerate(CLIPS):
         paths.append(await client.tts_to_file(text, lang, folder / f"clip{i}.wav"))
     clips = [wave.open(str(p), "rb") for p in paths]
     params = clips[0].getparams()
@@ -38,10 +45,11 @@ async def make_conversation(folder: Path) -> Path:
     with wave.open(str(out_path), "wb") as out:
         out.setparams(params)
         out.writeframes(silence(4))
-        for clip in clips:
+        for clip, (_, _, pause) in zip(clips, CLIPS):
             out.writeframes(clip.readframes(clip.getnframes()))
-            out.writeframes(silence(9))
+            out.writeframes(silence(pause))
     return out_path
+
 
 def call(method, path, body=None, token=None):
     req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -115,13 +123,13 @@ async def main(wav: Path) -> int:
         await asyncio.wait_for(bot_ready.wait(), timeout=15)
     except asyncio.TimeoutError:
         print(stamp(), "NO bot-ready after 15 s; pc state:", pc.connectionState, "dc:", dc.readyState)
-    await asyncio.sleep(28)
+    await asyncio.sleep(42)
     print(stamp(), "translated audio frames received:", got_audio["frames"])
     stop = call("POST", f"/api/sessions/{start['session_id']}/stop", token=token)
     for t in stop["turns"]:
         print("saved:", t["role"], t["source_text"], "->", t["translated_text"], "| stt", t["stt_ms"], "translate", t["translate_ms"], "tts", t["tts_first_audio_ms"], "total", t["total_ms"])
     await pc.close()
-    ok = bot_ready.is_set() and len(stop["turns"]) >= 2 and got_audio["frames"] > 0
+    ok = bot_ready.is_set() and len(stop["turns"]) >= 3 and got_audio["frames"] > 0
     print("RESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
