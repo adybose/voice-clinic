@@ -154,6 +154,7 @@ class Turn(Timestamped, table=True):
     translated_text: str | None = None
     corrected_text: str | None = None  # the intended words when the transcript had a clear mishearing
     unsure: bool = False
+    skipped: bool | None = None  # short or cut-off and unclear: shown "Not translated", nothing spoken
     stt_ms: int | None = None
     translate_ms: int | None = None
     tts_first_audio_ms: int | None = None

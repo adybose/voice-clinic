@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA, detect_script, normalise_lang
 
 DOCTOR, PATIENT = "doctor", "patient"
+INDIAN_LANGS = {HINDI, ODIA, KANNADA}
 
 # Fixed "please repeat" lines, spoken to the same speaker in their own language.
 REPEAT_LINE = {
@@ -47,16 +48,25 @@ class TurnState:
         return self.doctor_lang if role == DOCTOR else self.patient_lang
 
     def decide(self, transcript: str, stt_language: str | None) -> TurnDecision:
+        """The doctor's language → doctor; the patient's → patient; any other Indian
+        language → patient (a patient may slip into another language, e.g. Odia in a
+        Hindi visit), translated from the language actually heard."""
         detected = normalise_lang(stt_language) or detect_script(transcript)
         role, source = self.expected, "alternation"
         if detected and self.doctor_lang != self.patient_lang:
-            if detected == self.patient_lang:
-                role = PATIENT
-            elif detected == self.doctor_lang:
+            if detected == self.doctor_lang:
                 role = DOCTOR
-            if role != self.expected:
+            elif detected == self.patient_lang:
+                role = PATIENT
+            elif detected in INDIAN_LANGS:
+                role = PATIENT
+                source = "other_language"
+            if role != self.expected and source == "alternation":
                 source = "language_check"
-        return TurnDecision(role, source, detected, self.lang_of(role), self.lang_of(other(role)))
+        speaker_lang = self.lang_of(role)
+        if role == PATIENT and detected in INDIAN_LANGS and detected != self.doctor_lang:
+            speaker_lang = detected
+        return TurnDecision(role, source, detected, speaker_lang, self.lang_of(other(role)))
 
     def complete(self, decision: TurnDecision, unsure: bool) -> None:
         """After a relayed turn the other person is expected; after a repeat

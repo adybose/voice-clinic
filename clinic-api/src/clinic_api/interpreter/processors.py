@@ -32,7 +32,7 @@ from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.transcriptions.language import Language
 
-from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA
+from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA, detect_script, normalise_lang
 from clinic_api.interpreter.translate import ContextTurn, Translation
 from clinic_api.interpreter.turns import TurnDecision, TurnState
 
@@ -91,6 +91,7 @@ class TurnRecord:
     source_text: str
     translation: Translation
     stt_ms: int | None
+    skipped: bool = False
     extra: dict = field(default_factory=dict)
 
 
@@ -114,6 +115,19 @@ CONNECTORS = {
 }
 
 
+# Pure hesitation sounds: never a turn. Short real answers (yes, ok, हाँ, नहीं, ହଁ) are not here.
+FILLERS = {
+    "hmm", "hm", "hmmm", "mm", "mmm", "umm", "um", "uh", "uhh", "ah", "er", "erm",
+    "हम्म", "हम", "हूँ", "हूं", "अं", "उम्म", "उं", "ଅଁ", "ହୁଁ", "ହମ୍",
+}
+
+
+def is_filler(text: str) -> bool:
+    words = [w.strip(".,!?।॥…-\"'").lower() for w in text.split()]
+    words = [w for w in words if w]
+    return bool(words) and all(w in FILLERS for w in words)
+
+
 def word_count(text: str) -> int:
     return len(text.split())
 
@@ -128,6 +142,8 @@ def is_unfinished(text: str) -> bool:
     stripped = text.rstrip()
     if not stripped.endswith(SENTENCE_END):
         return True
+    if stripped.endswith(("?", "!")):
+        return False  # "…help you with?" is a whole question
     words = stripped.rstrip(".?!।॥ ").split()
     return bool(words) and words[-1].strip(",;:\"'").lower() in CONNECTORS
 
@@ -183,23 +199,31 @@ class TurnRouter(FrameProcessor):
         text = (frame.text or "").strip()
         vad_stop = self._vad_stop or self._clock()
         self._vad_stop = None
-        if not has_letters(text):
-            logger.debug(f"dropping transcript without words: {text!r}")
+        if not has_letters(text) or is_filler(text):
+            logger.debug(f"dropping noise or filler: {text!r}")
             return
         language = frame.language.value if isinstance(frame.language, Language) else frame.language
         if self._held is not None:
-            held_text, held_lang, _, held_at = self._held
+            held_text, held_lang, held_vad, held_at = self._held
             self._cancel_flush()
             self._held = None
-            if self._clock() - held_at <= self._hold_secs:
+            same_speaker = self._lang_of(held_text, held_lang) == self._lang_of(text, language)
+            if same_speaker and self._clock() - held_at <= self._hold_secs:
                 text = f"{held_text} {text}"
                 language = language or held_lang
+            else:
+                # Another language means another speaker: relay the held words on their own first.
+                await self._relay(held_text, held_lang, held_vad, unfinished=True)
         if is_unfinished(text):
             self._held = (text, language, vad_stop, self._clock())
             self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
             logger.debug(f"holding unfinished sentence {text!r}")
             return
         await self._relay(text, language, vad_stop)
+
+    @staticmethod
+    def _lang_of(text: str, language: str | None) -> str | None:
+        return normalise_lang(language) or detect_script(text)
 
     def _cancel_flush(self) -> None:
         if self._flush_task is not None and not self._flush_task.done():
@@ -229,7 +253,7 @@ class TurnRouter(FrameProcessor):
             self.state.complete(decision, result.unsure)
 
         speaker_voice = self._voices.get(decision.role)
-        turn_id = self._save(TurnRecord(decision, text, result, stt_ms))
+        turn_id = self._save(TurnRecord(decision, text, result, stt_ms, skipped=skipped))
         await self.push_frame(RTVIServerMessageFrame(data={
             "type": "turn",
             "id": turn_id,

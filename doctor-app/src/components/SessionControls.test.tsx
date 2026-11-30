@@ -175,3 +175,28 @@ describe("explanation sessions", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
   });
 });
+
+describe("patient speaking another language", () => {
+  it("marks the turn and suggests switching after two in a row", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    const odia = { role: "patient" as const, unsure: false, source_lang: "od-IN" as const, target_lang: "en-IN" as const };
+    act(() => box.events!.onTurn({ ...odia, id: 1, source_text: "ଆଉ କିଛି ଅଛି ଡାକ୍ତର?", translated_text: "Anything else, doctor?" }));
+    expect(screen.getByText("Spoke Odia")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    act(() => box.events!.onTurn({ ...odia, id: 2, source_text: "ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", translated_text: "Doctor, anything else?" }));
+    expect(screen.getByRole("note")).toHaveTextContent("The patient seems to be speaking Odia");
+  });
+
+  it("shows saved skipped turns as not translated, not as repeat requests", async () => {
+    const saved = [{ id: 9, role: "patient" as const, source_text: "ହଁ।", translated_text: null, unsure: true, skipped: true,
+      source_lang: "od-IN" as const }];
+    const { factory } = fakeFactory({ saved });
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByText("Not translated")).toBeInTheDocument();
+    expect(screen.queryByText("Asked to repeat")).not.toBeInTheDocument();
+  });
+});

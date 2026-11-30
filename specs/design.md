@@ -423,3 +423,12 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
   - The summary came from the real consultation transcript.
   - Audio 34.1 s; confirm → final; the phone tool found it.
 
+### Interpreter: other-language speech (30 Nov 2026, sessions 8–10)
+- **What happened:** in a Hindi visit, the patient briefly spoke **Odia** during the prescription explanation (confused by Odia text on screen). Those turns were attributed to the doctor, because Odia matched neither session language, so alternation applied, and one was translated into Hindi. Separately, Hindi words came out in Odia script (ज्वर → ଜ୍ୱର, धन्यवाद → ଧନ्यବାଦ). The cause was the Odia key-term hints sent to STT in every session (ଜ୍ୱର was one of them).
+- **Role by language:** the doctor's language → doctor; the patient's → patient; **any other Indian language → patient** (`role_source="other_language"`), translated from the language actually heard to the doctor's. Replies to the patient stay in the session's patient language. A "please repeat" goes out in the language heard. The app marks such turns "Spoke Odia" and, after two in a row, suggests switching "Patient speaks". We do not force STT back into the booked language: that would garble genuine Odia, and Odia-script output of Hindi words still translated correctly.
+- **Key terms per session:** English, Hindi and Odia lists; only the session's doctor and patient languages are sent (`keyterms_for`).
+- **Fillers** (hmm, umm, हम्म, हूँ, …) are dropped like noise. Short answers (yes, हाँ, ହଁ) are kept.
+- **Holding:** a held cut-off sentence is never joined with speech in another language (another speaker); it is relayed on its own first. A question or exclamation is always a finished sentence ("…help you with?").
+- **`turns.skipped`** is stored and returned with the saved turns, so the reloaded transcript shows "Not translated", not "Asked to repeat". Saved turns also carry `source_lang` (the language heard).
+- **Known limit:** a lone one-word reply (a doctor's "ya" heard as हाँ/ହଁ) carries too little signal to tell who spoke; it goes to that language's side.
+

@@ -18,7 +18,7 @@ from clinic_api.interpreter.manager import SessionManager
 from clinic_api.interpreter.processors import EchoGate, TurnClock, TurnRouter, TurnSpokenFrame
 from clinic_api.interpreter.translate import Translation, system_prompt, translate_turn
 from clinic_api.interpreter.turns import DOCTOR, PATIENT, TurnState
-from clinic_api.models import Appointment, InterpreterSession
+from clinic_api.models import Appointment, InterpreterSession, Turn
 
 from .fakes import FakeGemini, FakeSarvam
 
@@ -52,8 +52,34 @@ def test_stt_language_code_beats_script_and_odia_code_is_mapped():
 
 def test_unknown_language_falls_back_to_alternation():
     s = TurnState("kn-IN", "od-IN")
-    d = s.decide("पेट दर्द", "hi-IN")  # Hindi: neither party's language
+    d = s.decide("???", None)
     assert (d.role, d.role_source) == (DOCTOR, "alternation")
+
+
+def test_another_indian_language_is_the_patient_translated_from_what_was_heard():
+    """Session 10: a Hindi patient slipped into Odia while the doctor was expected."""
+    s = TurnState("en-IN", "hi-IN")
+    d = s.decide("ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", "od-IN")
+    assert (d.role, d.role_source, d.speaker_lang, d.listener_lang) == (PATIENT, "other_language", "od-IN", "en-IN")
+    assert s.repeat_line(d).startswith("କ୍ଷମା")  # a repeat request in the language heard
+    k = TurnState("kn-IN", "od-IN")
+    assert k.decide("ನನಗೆ ಜ್ವರ ಇದೆ", "kn-IN").role == DOCTOR  # the doctor's own Indian language
+    assert k.decide("पेट दर्द", "hi-IN").role == PATIENT
+    assert s.decide("What is the problem?", "en-IN").role == DOCTOR
+
+
+async def test_session_10_replay():
+    """Odia, Odia, English, Hindi -> patient, patient, doctor, patient; Odia translated to English."""
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, lambda text: ok("Anything else, doctor?" if "ଆଉ" in text else
+                                                         ("क्या कुछ और?" if text.startswith("Is") else "No, thank you.")),
+                                    [T("ଆଉ କିଛି ଅଛି ଡାକ୍ତର?", Language.OR_IN), T("ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", Language.OR_IN),
+                                     T("Is there anything else I can help you with?"), T("नहीं नहीं, और कुछ नहीं।", Language.HI_IN)])
+    calls = [x for x in saved if isinstance(x, tuple)]
+    assert [(c[4], c[2], c[3]) for c in calls] == [
+        ("patient", "od-IN", "en-IN"), ("patient", "od-IN", "en-IN"), ("doctor", "en-IN", "hi-IN"), ("patient", "hi-IN", "en-IN")]
+    assert [t["source_lang"] for t in turns(down)] == ["od-IN", "od-IN", "en-IN", "hi-IN"]
+    assert [d.language for d in settings_frames(down)] == [Language.EN_IN, Language.EN_IN, Language.HI_IN, Language.EN_IN]
 
 
 def test_unsure_keeps_the_same_speaker_and_repeats_in_their_language():
@@ -273,9 +299,21 @@ def test_voices_by_gender(settings):
     assert voices(info, settings) == {"doctor": None, "patient": None}  # no voices configured
 
 
-def test_keyterms_within_sarvam_limit():
-    from clinic_api.interpreter.keyterms import KEYTERMS, KEYTERMS_LIMIT
-    assert 0 < len(KEYTERMS) <= KEYTERMS_LIMIT and "pain" in KEYTERMS and len(set(KEYTERMS)) == len(KEYTERMS)
+def test_keyterms_only_for_the_sessions_languages():
+    from clinic_api.ai.lang import detect_script
+    from clinic_api.interpreter.keyterms import KEYTERMS_LIMIT, keyterms_for
+    hindi = keyterms_for("en-IN", "hi-IN")
+    assert 0 < len(hindi) <= KEYTERMS_LIMIT and "pain" in hindi and "बुखार" in hindi
+    assert not any(detect_script(t) == "od-IN" for t in hindi)  # no Odia hints in a Hindi visit
+    odia = keyterms_for("en-IN", "od-IN")
+    assert "ଜ୍ୱର" in odia and not any(detect_script(t) == "hi-IN" for t in odia)
+
+
+async def test_hesitation_sounds_are_dropped_but_short_answers_are_not():
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, lambda text: ok("Yes." if "हाँ" in text else "हाँ।"),
+                                    [T("Hmm."), T("उम्म", Language.HI_IN), T("हाँ।", Language.HI_IN), T("Yes.")])
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["हाँ।", "Yes."]
 
 
 async def test_turn_clock_times_first_audio():
@@ -527,6 +565,7 @@ async def test_router_passes_the_speakers_gender():
     ("Okay, so", True),
     ("And this is another medicine and", True),
     ("You can.", False),
+    ("Is there anything else I can help you with?", False),
     ("Take rest.", False),
     ("दिन में दो बार।", False),
     ("Twice a day.", False),
@@ -581,3 +620,26 @@ async def test_prescription_background_reaches_the_prompt():
     assert "Paracetamol 500 mg: 1 tablet, night" in g.calls[0][0]
     await translate_turn("Take one at night.", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor")
     assert "written prescription" not in g.calls[1][0]
+
+
+def test_saved_turns_remember_skipped_and_language(api, engine, manager):
+    from clinic_api.models import InterpreterSession as IS
+    appt = book(api)["appointment_id"]
+    h = login(api, "ananya.rao@testhospital.example")
+    sid = api.post(f"/api/appointments/{appt}/sessions", json={}, headers=h).json()["session_id"]
+    with Session(engine) as s:
+        assert s.get(IS, sid) is not None
+        s.add(Turn(session_id=sid, role="patient", role_source="alternation", detected_lang="od-IN",
+                   source_text="ହଁ।", unsure=True, skipped=True))
+        s.commit()
+    t = api.post(f"/api/sessions/{sid}/stop", headers=h).json()["turns"][0]
+    assert t["skipped"] is True and t["unsure"] is True and t["source_lang"] == "od-IN"
+
+
+async def test_held_words_are_not_joined_with_the_other_speakers_language():
+    from pipecat.tests.utils import SleepFrame
+
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, lambda text: ok("और।" if text == "And" else "No."),
+                                    [T("And"), T("नहीं।", Language.HI_IN), SleepFrame(sleep=0.1)], hold_secs=2)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["And", "नहीं।"]

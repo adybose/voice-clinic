@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { InterpreterClient, InterpreterFactory } from "../interpreter";
 import { langLabel, PATIENT_LANGS } from "../lang";
 import type { Gender, InterpreterStatus, InterpreterTurn, LangCode, SessionKind } from "../types";
-import Transcript from "./Transcript";
+import Transcript, { otherLanguage } from "./Transcript";
 import VoiceToggle from "./VoiceToggle";
 
 const STATUS_TEXT: Record<InterpreterStatus, string> = {
@@ -182,6 +182,15 @@ export default function SessionControls({
           {error}
         </div>
       )}
+      {(() => {
+        const lastTwo = turns.filter((t) => t.role === "patient" && !t.skipped).slice(-2);
+        const spoke = lastTwo.length === 2 ? lastTwo.map((t) => otherLanguage(t, patientLang)) : [];
+        return spoke.length === 2 && spoke[0] && spoke[0] === spoke[1] ? (
+          <p className="notice" role="note">
+            The patient seems to be speaking {spoke[0]}. Stop and switch “Patient speaks” to {spoke[0]} if needed.
+          </p>
+        ) : null;
+      })()}
       <audio ref={audio} autoPlay playsInline />
       {past.map((p, i) => (
         <details key={i} className="past-session">

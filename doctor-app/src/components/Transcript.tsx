@@ -1,5 +1,12 @@
 import { useEffect, useRef } from "react";
-import type { InterpreterTurn } from "../types";
+import { LANG_LABEL } from "../lang";
+import type { InterpreterTurn, LangCode } from "../types";
+
+/** The patient spoke a language other than the one set for the session. */
+export function otherLanguage(t: InterpreterTurn, patientLang: string): string | null {
+  if (t.role !== "patient" || !t.source_lang || t.source_lang === patientLang || t.source_lang === "en-IN") return null;
+  return (LANG_LABEL[t.source_lang as LangCode] ?? t.source_lang).split(" · ").pop() ?? t.source_lang;
+}
 
 const BUDGET_MS = 2500;
 
@@ -32,6 +39,7 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
           >
             <div className="turn-head">
               <strong>{fromPatient ? "Patient" : "Doctor"}</strong>
+              {otherLanguage(t, patientLang) && <span className="chip">Spoke {otherLanguage(t, patientLang)}</span>}
               {t.skipped ? (
                 <span className="chip chip-muted">Not translated</span>
               ) : (

@@ -36,7 +36,7 @@ def _turn(t: Turn) -> dict:
     return {
         "id": t.id, "role": t.role, "role_source": t.role_source, "detected_lang": t.detected_lang,
         "source_text": t.source_text, "corrected_text": t.corrected_text, "translated_text": t.translated_text,
-        "unsure": t.unsure,
+        "unsure": t.unsure, "skipped": bool(t.skipped), "source_lang": t.detected_lang,
         "stt_ms": t.stt_ms, "translate_ms": t.translate_ms, "tts_first_audio_ms": t.tts_first_audio_ms,
         "total_ms": t.total_ms, "created_at": t.created_at.isoformat(),
     }

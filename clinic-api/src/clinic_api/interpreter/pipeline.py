@@ -22,7 +22,7 @@ from clinic_api.ai.gemini import GeminiClient
 from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import Settings
 from clinic_api.interpreter import store
-from clinic_api.interpreter.keyterms import KEYTERMS
+from clinic_api.interpreter.keyterms import keyterms_for
 from clinic_api.interpreter.processors import PIPECAT_LANGUAGE, EchoGate, TurnClock, TurnRouter
 from clinic_api.interpreter.translate import translate_turn
 from clinic_api.interpreter.turns import TurnState
@@ -58,7 +58,8 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     stop_secs = settings.interpreter_vad_stop_secs
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=stop_secs)))
     stt_settings = SarvamHttpSTTService.Settings(model=settings.interpreter_stt_model) if settings.interpreter_stt_model else None
-    stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings, keyterms=KEYTERMS)
+    stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings,
+                                keyterms=keyterms_for(info.doctor_lang, info.patient_lang))
     tts = SarvamTTSService(
         api_key=settings.sarvam_api_key,
         voice_id=settings.sarvam_tts_speaker or None,
