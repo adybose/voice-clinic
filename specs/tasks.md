@@ -25,7 +25,7 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 ## M4 Doctor app shell
 - [x] **T4.1 Scaffold** Vite + React + TypeScript PWA in `doctor-app/`: proxy `/api` to 8100, `server.allowedHosts` for `*.trycloudflare.com`, manifest, large touch targets, works on a tablet. **Check:** `npm run build` passes.
 - [x] **T4.2 Screens:** pick doctor → today's appointments (token, name, age, language, translated complaint) → appointment detail with session controls, prescription form and event log panel (shows SMS fallback text). FR-C1, C2. **Check:** component tests with mocked API; manual check against seeded data.
-- [ ] **T4.3 HTTPS for the tablet:** `scripts/start-doctor-tunnel.sh` runs `cloudflared tunnel --url http://localhost:5173` and prints the URL. **Check [HUMAN]:** the tablet opens the app on the same Wi-Fi.
+- [x] **T4.3 HTTPS for the tablet:** `scripts/start-doctor-tunnel.sh` runs `cloudflared tunnel --url http://localhost:5173` and prints the URL. **Check [HUMAN]:** the tablet opens the app on the same Wi-Fi.
 
 ## M5 Hands-free interpreter
 - [ ] **T5.1 Session API:** `POST /api/appointments/{id}/sessions` (kind consultation|prescription, WebRTC offer → answer), `POST /api/sessions/{id}/stop`. One pipeline per session.
