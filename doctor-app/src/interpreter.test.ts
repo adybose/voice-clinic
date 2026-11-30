@@ -17,3 +17,19 @@ describe("connect timeout", () => {
     await expect(withTimeout(Promise.reject(new Error("mic")), 1000, () => "late")).rejects.toThrow("mic");
   });
 });
+
+describe("interpreter audio", () => {
+  it("plays a remote track that arrives without participant details", async () => {
+    const { playTrack } = await import("./interpreter");
+    class FakeStream {
+      constructor(public tracks: unknown[]) {}
+    }
+    vi.stubGlobal("MediaStream", FakeStream);
+    const audio = { srcObject: null as unknown, play: vi.fn(() => Promise.resolve()) } as unknown as HTMLAudioElement;
+    const track = { kind: "audio" } as MediaStreamTrack;
+    playTrack(audio, track);
+    expect((audio.srcObject as unknown as FakeStream).tracks).toEqual([track]);
+    expect(audio.play).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

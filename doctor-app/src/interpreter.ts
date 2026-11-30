@@ -18,6 +18,20 @@ export interface InterpreterClient {
 
 export type InterpreterFactory = (events: InterpreterEvents, audio: HTMLAudioElement) => InterpreterClient;
 
+export function playTrack(audio: HTMLAudioElement, track: MediaStreamTrack) {
+  audio.srcObject = new MediaStream([track]);
+  void audio.play()?.catch(() => undefined);
+}
+
+/** Call inside the Start tap: a play() during a user gesture lets later audio autoplay. */
+export function unlockAudio(audio: HTMLAudioElement) {
+  try {
+    void audio.play()?.catch(() => undefined);
+  } catch {
+    // nothing to unlock (tests, old browsers)
+  }
+}
+
 export const CONNECT_TIMEOUT_MS = 20_000;
 
 /** Rejects if `promise` does not settle within `ms`. */
@@ -55,6 +69,7 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
 
   return {
     async start(appointmentId, kind, patientLang) {
+      unlockAudio(audio);
       events.onStatus("connecting");
       session = await api.startSession(appointmentId, kind, patientLang);
       stopping = false;
@@ -69,11 +84,10 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
             else if (data?.type === "turn_timing")
               events.onTiming(Number(data.id), Number(data.tts_first_audio_ms), Number(data.total_ms));
           },
+          // The SmallWebRTC transport reports the interpreter's audio with no participant;
+          // only the local microphone comes with (local) participant details.
           onTrackStarted: (track, participant) => {
-            if (participant && !participant.local && track.kind === "audio") {
-              audio.srcObject = new MediaStream([track]);
-              void audio.play().catch(() => undefined);
-            }
+            if (track.kind === "audio" && !participant?.local) playTrack(audio, track);
           },
           onError: (message) => events.onError(String((message as { data?: { message?: string } })?.data?.message ?? "Connection error")),
           onTransportStateChanged: (state) => {
