@@ -287,3 +287,13 @@ Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 5543
   - `get_prescription` and `ask_doctor` take an optional `name`; without one they use the whole household (M7 refines this).
   - The schema change needs a reset (`python -m clinic_api.seed`).
 
+### Doctor app (M4, 30 Nov 2026)
+- Stack (latest at build time): React 19.3, react-router-dom 7.18, Vite 8.4, @vitejs/plugin-react 6.3, vite-plugin-pwa 2.0 (generateSW, auto-update), TypeScript 7.0 (`tsc -b` still works), Vitest 5.1 + Testing Library 16 + jsdom 31. `npm audit`: 0 vulnerabilities in runtime dependencies; 4 moderate in build-only `glob`/`minimatch` (via Workbox).
+- `vite.config.ts` reads `CLINIC_API_BASE_URL` from the repo-root `.env` (`loadEnv`) and proxies `/api` to it, so the app always calls same-origin `/api/...` and needs no CORS, including through the tunnel. `server.allowedHosts: ['.trycloudflare.com']`.
+- PWA icon: one SVG (`sizes: any`, maskable). No PNG set yet; add PNGs if an install prompt on the tablet needs them.
+- Screens: `/` pick doctor (remembered in localStorage, with try/catch) → `/doctor/:id` day list with Today / Tomorrow / Day-after tabs → `/appointment/:id` detail. "Today" comes from the API (clinic time zone), not the tablet clock; bookings made after 12:30 land on the next day.
+  - The detail has: complaint in English plus the original; since when and medicines; the language pair with a patient-language override (FR-C2); a Start button (disabled until M5); the prescription form (local state, Save disabled until T6.1); and the event log.
+  - The event log shows SMS status, and for a failed SMS the error and the full text to read to the patient (FR-B7 fallback).
+- API for the app (`routes/doctor.py`): `GET /api/doctors`, `GET /api/doctors/{id}/appointments?date=`, `GET /api/appointments/{id}`, `GET /api/events?appointment_id=&kind=&limit=`. The patient's phone never reaches the app in full: `phone_masked` (`••••1234`), and `phone` / `to` / `from_number` / `caller_number` are masked inside every event payload.
+- Known issue: Sarvam translates short Odia medicine answers literally (ଔଷଧ ଖାଇବା, "eat medicine" → "eat"). Fix candidate: translate `since_when` / `current_medicines` with Gemini, giving the field as context.
+

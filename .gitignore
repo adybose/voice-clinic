@@ -6,3 +6,6 @@ __pycache__/
 *.db
 data/
 .DS_Store
+doctor-app/dist/
+doctor-app/dev-dist/
+doctor-app/*.tsbuildinfo
