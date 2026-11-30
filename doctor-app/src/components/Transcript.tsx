@@ -2,10 +2,25 @@ import { useEffect, useRef } from "react";
 import { LANG_LABEL } from "../lang";
 import type { InterpreterTurn, LangCode } from "../types";
 
+const OTHER_NAMES: Record<string, string> = {
+  "bn-IN": "Bengali", "gu-IN": "Gujarati", "pa-IN": "Punjabi", "ta-IN": "Tamil", "te-IN": "Telugu", "ml-IN": "Malayalam",
+};
+
 /** The patient spoke a language other than the one set for the session. */
 export function otherLanguage(t: InterpreterTurn, patientLang: string): string | null {
   if (t.role !== "patient" || !t.source_lang || t.source_lang === patientLang || t.source_lang === "en-IN") return null;
-  return (LANG_LABEL[t.source_lang as LangCode] ?? t.source_lang).split(" · ").pop() ?? t.source_lang;
+  const known = LANG_LABEL[t.source_lang as LangCode];
+  return known ? (known.split(" · ").pop() ?? known) : (OTHER_NAMES[t.source_lang] ?? t.source_lang);
+}
+
+function LanguageChip({ turn, patientLang }: { turn: InterpreterTurn; patientLang: string }) {
+  const name = otherLanguage(turn, patientLang);
+  if (!name) return null;
+  return turn.lang_guessed ? (
+    <span className="chip chip-muted" title="The recognizer wasn't sure which language this was">Guessed {name}</span>
+  ) : (
+    <span className="chip">Spoke {name}</span>
+  );
 }
 
 const BUDGET_MS = 2500;
@@ -39,7 +54,7 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
           >
             <div className="turn-head">
               <strong>{fromPatient ? "Patient" : "Doctor"}</strong>
-              {otherLanguage(t, patientLang) && <span className="chip">Spoke {otherLanguage(t, patientLang)}</span>}
+              <LanguageChip turn={t} patientLang={patientLang} />
               {t.skipped ? (
                 <span className="chip chip-muted">Not translated</span>
               ) : (

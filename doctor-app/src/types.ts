@@ -119,7 +119,9 @@ export interface InterpreterTurn {
   /** Translation received but its audio has not started yet. */
   pending?: boolean;
   reason?: string;
-  source_lang?: LangCode;
+  source_lang?: string; // the language heard (may be Bengali, Tamil, … for a patient)
+  lang_guessed?: boolean; // the recognizer wasn't sure which language it was
+  lang_probability?: number | null;
   target_lang?: LangCode;
   stt_ms?: number | null;
   translate_ms?: number | null;

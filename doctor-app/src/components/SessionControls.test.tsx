@@ -199,4 +199,16 @@ describe("patient speaking another language", () => {
     expect(screen.getByText("Not translated")).toBeInTheDocument();
     expect(screen.queryByText("Asked to repeat")).not.toBeInTheDocument();
   });
+
+  it("labels an unsure language as guessed and does not suggest switching on guesses", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    const bn = { role: "patient" as const, unsure: false, source_lang: "bn-IN", target_lang: "en-IN" as const, lang_guessed: true };
+    act(() => box.events!.onTurn({ ...bn, id: 1, source_text: "ধন্যবাদ ডক্টর।", translated_text: "Thank you, doctor." }));
+    act(() => box.events!.onTurn({ ...bn, id: 2, source_text: "আর কিছু?", translated_text: "Anything else?" }));
+    expect(screen.getAllByText("Guessed Bengali")).toHaveLength(2);
+    expect(screen.queryByText("Spoke Bengali")).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
 });

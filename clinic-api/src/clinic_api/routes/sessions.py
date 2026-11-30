@@ -37,6 +37,7 @@ def _turn(t: Turn) -> dict:
         "id": t.id, "role": t.role, "role_source": t.role_source, "detected_lang": t.detected_lang,
         "source_text": t.source_text, "corrected_text": t.corrected_text, "translated_text": t.translated_text,
         "unsure": t.unsure, "skipped": bool(t.skipped), "source_lang": t.detected_lang,
+        "lang_guessed": bool(t.lang_guessed), "lang_probability": t.lang_probability,
         "stt_ms": t.stt_ms, "translate_ms": t.translate_ms, "tts_first_audio_ms": t.tts_first_audio_ms,
         "total_ms": t.total_ms, "created_at": t.created_at.isoformat(),
     }
@@ -101,6 +102,7 @@ async def start_session(
     key = manager.register(SessionInfo(
         sess.id, appointment_id, sess.kind, sess.doctor_lang, sess.patient_lang,
         doctor_gender=doctor.gender, patient_gender=patient.gender, prescription_lines=lines,
+        patient_names=tuple(n for n in (patient.name, patient.name_en) if n),
     ))
     return {
         "session_id": sess.id,

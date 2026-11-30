@@ -7,10 +7,16 @@ script) overrides that guess when it clearly matches one party's language.
 
 from dataclasses import dataclass
 
-from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA, detect_script, normalise_lang
+import re
+
+from clinic_api.ai.lang import ENGLISH, HINDI, INDIAN_LANGS, KANNADA, ODIA, detect_script, normalise_lang
+from clinic_api.names import name_key, same_person
 
 DOCTOR, PATIENT = "doctor", "patient"
-INDIAN_LANGS = {HINDI, ODIA, KANNADA}
+CONFIDENT = 0.75  # Sarvam language_probability at or above this counts as "spoke"
+# Said after the patient's name only by someone else (the doctor): "Aditya ji", "Mr. Aditya".
+HONORIFICS = {"ji", "jee", "babu", "sahab", "saheb", "mr", "mrs", "shri", "sri", "जी", "बाबू", "साहब", "श्री", "ଜୀ", "ବାବୁ"}
+TITLES_BEFORE = {"mr", "mrs", "shri", "sri", "श्री"}
 
 # Fixed "please repeat" lines, spoken to the same speaker in their own language.
 REPEAT_LINE = {
@@ -28,32 +34,73 @@ def other(role: str) -> str:
 @dataclass(frozen=True)
 class TurnDecision:
     role: str  # who spoke
-    role_source: str  # alternation | language_check
+    role_source: str  # first_turn | name | language_check | other_language | alternation
     detected_lang: str | None
     speaker_lang: str
     listener_lang: str
+    language_guessed: bool = False
+    language_probability: float | None = None
 
     @property
     def listener(self) -> str:
         return other(self.role)
 
 
+def heard_language(text: str, stt_language: str | None, probability: float | None) -> tuple[str | None, bool]:
+    """(language, guessed). The written script decides when it disagrees with Sarvam's
+    code (e.g. code hi-IN, Bengali text); a low probability also makes it a guess."""
+    code, script = normalise_lang(stt_language), detect_script(text)
+    if code and script and code != script:
+        return script, True
+    lang = code or script
+    guessed = code is None or (probability is not None and probability < CONFIDENT)
+    return lang, guessed
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.split(r"[\s,.!?।॥:;\"'()-]+", text) if w]
+
+
 class TurnState:
-    def __init__(self, doctor_lang: str, patient_lang: str) -> None:
+    def __init__(self, doctor_lang: str, patient_lang: str, patient_names: tuple[str, ...] = ()) -> None:
         self.doctor_lang = doctor_lang
         self.patient_lang = patient_lang
         self.expected = DOCTOR
+        self.turns_seen = 0
+        self._name_keys = [k for k in (name_key(n) for n in patient_names if n) if k]
+
+    def addresses_patient(self, text: str) -> bool:
+        """'Aditya ji', 'आदित्य जी', 'Mr. Aditya', 'Aditya babu': the patient's name with an honorific."""
+        if not self._name_keys:
+            return False
+        words = _words(text)
+        for i, w in enumerate(words):
+            if not any(same_person(name_key(w), k) for k in self._name_keys):
+                continue
+            after = words[i + 1].lower() if i + 1 < len(words) else ""
+            before = words[i - 1].lower() if i > 0 else ""
+            if after in HONORIFICS or before in TITLES_BEFORE:
+                return True
+        return False
 
     def lang_of(self, role: str) -> str:
         return self.doctor_lang if role == DOCTOR else self.patient_lang
 
-    def decide(self, transcript: str, stt_language: str | None) -> TurnDecision:
-        """The doctor's language → doctor; the patient's → patient; any other Indian
-        language → patient (a patient may slip into another language, e.g. Odia in a
-        Hindi visit), translated from the language actually heard."""
-        detected = normalise_lang(stt_language) or detect_script(transcript)
+    def decide(self, transcript: str, stt_language: str | None, probability: float | None = None) -> TurnDecision:
+        """Who spoke (FR-C5):
+        1. the first utterance of a session is the doctor's (they are told to speak first);
+        2. the patient's name with an honorific ("Aditya ji") is the doctor addressing them;
+        3. the doctor's language → doctor; the patient's → patient; any other Indian
+           language → patient (a patient may slip into Odia or Bengali);
+        4. otherwise alternation.
+        A patient's words are translated from the language actually heard."""
+        detected, guessed = heard_language(transcript, stt_language, probability)
         role, source = self.expected, "alternation"
-        if detected and self.doctor_lang != self.patient_lang:
+        if self.turns_seen == 0:
+            role, source = DOCTOR, "first_turn"
+        elif self.addresses_patient(transcript):
+            role, source = DOCTOR, "name"
+        elif detected and self.doctor_lang != self.patient_lang:
             if detected == self.doctor_lang:
                 role = DOCTOR
             elif detected == self.patient_lang:
@@ -63,15 +110,22 @@ class TurnState:
                 source = "other_language"
             if role != self.expected and source == "alternation":
                 source = "language_check"
+        self.turns_seen += 1
         speaker_lang = self.lang_of(role)
         if role == PATIENT and detected in INDIAN_LANGS and detected != self.doctor_lang:
             speaker_lang = detected
-        return TurnDecision(role, source, detected, speaker_lang, self.lang_of(other(role)))
+        return TurnDecision(role, source, detected, speaker_lang, self.lang_of(other(role)), guessed, probability)
 
     def complete(self, decision: TurnDecision, unsure: bool) -> None:
         """After a relayed turn the other person is expected; after a repeat
         request the same speaker is."""
         self.expected = decision.role if unsure else decision.listener
 
+    def spoken_lang(self, decision: TurnDecision) -> str:
+        """The language to speak *to* this speaker: theirs if we have a voice and lines
+        for it, else their session language (e.g. Bengali speech → Hindi reply)."""
+        lang = decision.speaker_lang
+        return lang if lang in REPEAT_LINE else self.lang_of(decision.role)
+
     def repeat_line(self, decision: TurnDecision) -> str:
-        return REPEAT_LINE.get(decision.speaker_lang, REPEAT_LINE[ENGLISH])
+        return REPEAT_LINE[self.spoken_lang(decision)]

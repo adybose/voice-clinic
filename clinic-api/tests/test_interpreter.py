@@ -27,8 +27,8 @@ from .fakes import FakeGemini, FakeSarvam
 
 def test_doctor_speaks_first_then_alternation():
     s = TurnState("en-IN", "hi-IN")
-    d = s.decide("hmm", None)  # no language signal: the doctor opens
-    assert (d.role, d.role_source, d.listener_lang) == (DOCTOR, "alternation", "hi-IN")
+    d = s.decide("हाँ, सो आदित्य जी।", "hi-IN")  # Hindi words, but the doctor always opens
+    assert (d.role, d.role_source, d.listener_lang) == (DOCTOR, "first_turn", "hi-IN")
     s.complete(d, unsure=False)
     d = s.decide("...", None)
     assert d.role == PATIENT and d.listener_lang == "en-IN"
@@ -36,6 +36,7 @@ def test_doctor_speaks_first_then_alternation():
 
 def test_language_overrides_the_expected_speaker():
     s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 1  # mid-conversation
     d = s.decide("पेट में दर्द है", None)  # patient speaks before the doctor
     assert (d.role, d.role_source) == (PATIENT, "language_check")
     s.complete(d, unsure=False)  # now the doctor is expected
@@ -44,14 +45,18 @@ def test_language_overrides_the_expected_speaker():
     assert (d.role, d.role_source) == (DOCTOR, "language_check")
 
 
-def test_stt_language_code_beats_script_and_odia_code_is_mapped():
+def test_written_script_beats_a_disagreeing_code_and_odia_code_is_mapped():
     s = TurnState("en-IN", "od-IN")
-    assert s.decide("ok", "or-IN").role == PATIENT
-    assert s.decide("ମୋ ପେଟ ବିନ୍ଧୁଛି", None).role == PATIENT
+    s.turns_seen = 1
+    d = s.decide("ମୋ ପେଟ ବିନ୍ଧୁଛି", "or-IN", 0.97)
+    assert (d.role, d.detected_lang, d.language_guessed) == (PATIENT, "od-IN", False)
+    d = s.decide("ok", "or-IN")  # Latin text, Odia code: what is written wins, as a guess
+    assert (d.detected_lang, d.language_guessed) == ("en-IN", True)
 
 
 def test_unknown_language_falls_back_to_alternation():
     s = TurnState("kn-IN", "od-IN")
+    s.turns_seen = 1  # mid-conversation
     d = s.decide("???", None)
     assert (d.role, d.role_source) == (DOCTOR, "alternation")
 
@@ -59,10 +64,12 @@ def test_unknown_language_falls_back_to_alternation():
 def test_another_indian_language_is_the_patient_translated_from_what_was_heard():
     """Session 10: a Hindi patient slipped into Odia while the doctor was expected."""
     s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 1  # mid-conversation
     d = s.decide("ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", "od-IN")
     assert (d.role, d.role_source, d.speaker_lang, d.listener_lang) == (PATIENT, "other_language", "od-IN", "en-IN")
     assert s.repeat_line(d).startswith("କ୍ଷମା")  # a repeat request in the language heard
     k = TurnState("kn-IN", "od-IN")
+    k.turns_seen = 1
     assert k.decide("ನನಗೆ ಜ್ವರ ಇದೆ", "kn-IN").role == DOCTOR  # the doctor's own Indian language
     assert k.decide("पेट दर्द", "hi-IN").role == PATIENT
     assert s.decide("What is the problem?", "en-IN").role == DOCTOR
@@ -71,6 +78,7 @@ def test_another_indian_language_is_the_patient_translated_from_what_was_heard()
 async def test_session_10_replay():
     """Odia, Odia, English, Hindi -> patient, patient, doctor, patient; Odia translated to English."""
     state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1  # mid-conversation
     down, saved = await _router_run(state, lambda text: ok("Anything else, doctor?" if "ଆଉ" in text else
                                                          ("क्या कुछ और?" if text.startswith("Is") else "No, thank you.")),
                                     [T("ଆଉ କିଛି ଅଛି ଡାକ୍ତର?", Language.OR_IN), T("ଡକ୍ଟର ବାବୁ, ଆଉ କିଛି ଅଛି?", Language.OR_IN),
@@ -84,6 +92,7 @@ async def test_session_10_replay():
 
 def test_unsure_keeps_the_same_speaker_and_repeats_in_their_language():
     s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 1  # mid-conversation
     d = s.decide("पेट", "hi-IN")
     s.complete(d, unsure=True)
     assert s.expected == PATIENT
@@ -223,6 +232,7 @@ async def test_router_relays_a_doctor_turn_in_hindi_in_the_doctors_voice():
 
 async def test_patient_words_use_the_patients_voice_and_context_flows():
     state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1  # mid-conversation
     down, saved = await _router_run(
         state, lambda text: ok("I have throat pain." if "गले" in text else "आपको कहाँ दर्द है?"),
         [T("मुझे गले में दर्द है।", Language.HI_IN), T("Where is your pain?")])
@@ -234,6 +244,7 @@ async def test_patient_words_use_the_patients_voice_and_context_flows():
 
 async def test_unsure_longer_turn_asks_the_same_speaker_to_repeat():
     state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1  # mid-conversation
     down, _ = await _router_run(state, Translation("", True, "unclear", "gemini", 700),
                                 [T("मुझे वो वाली चीज़ चाहिए थी।", Language.HI_IN)])
     assert speaks(down) == ["माफ़ कीजिए, कृपया फिर से बोलिए।"]
@@ -643,3 +654,52 @@ async def test_held_words_are_not_joined_with_the_other_speakers_language():
     down, saved = await _router_run(state, lambda text: ok("और।" if text == "And" else "No."),
                                     [T("And"), T("नहीं।", Language.HI_IN), SleepFrame(sleep=0.1)], hold_secs=2)
     assert [x[1] for x in saved if isinstance(x, tuple)] == ["And", "नहीं।"]
+
+
+def test_doctor_addressing_the_patient_by_name_is_the_doctor():
+    s = TurnState("en-IN", "hi-IN", ("आदित्य", "Aditya"))
+    s.turns_seen = 1
+    s.expected = PATIENT
+    d = s.decide("ठीक है आदित्य जी, यह दवा लीजिए।", "hi-IN")
+    assert (d.role, d.role_source) == (DOCTOR, "name")
+    assert s.decide("Okay Mr. Aditya, take this.", "en-IN").role_source == "name"
+    d = s.decide("मेरा नाम आदित्य है।", "hi-IN")  # no honorific: the patient
+    assert (d.role, d.role_source) != (DOCTOR, "name") and d.role == PATIENT
+
+
+def test_spoke_or_guessed_language():
+    s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 1
+    d = s.decide("ধন্যবাদ ডক্টর।", "hi-IN")  # code says Hindi, text is Bengali
+    assert (d.role, d.detected_lang, d.speaker_lang, d.language_guessed) == (PATIENT, "bn-IN", "bn-IN", True)
+    d = s.decide("ଆଉ କିଛି?", "od-IN", 0.95)
+    assert (d.detected_lang, d.language_guessed) == ("od-IN", False)
+    assert s.decide("ଆଉ କିଛି?", "od-IN", 0.4).language_guessed is True
+    assert s.decide("पेट दर्द है।", "hi-IN", None).language_guessed is False
+
+
+async def test_router_reads_probability_and_repeats_bengali_in_hindi():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    unsure = Translation("", True, "unclear", "gemini", 500)
+    f = T("ধন্যবাদ ডক্টর আরো কিছু বলবেন।", Language.HI_IN)
+    f.result = {"language_probability": 0.62}
+    down, saved = await _router_run(state, unsure, [f])
+    call = [x for x in saved if isinstance(x, tuple)][0]
+    assert (call[2], call[3]) == ("bn-IN", "en-IN")  # translated from what was written
+    t = turns(down)[0]
+    assert (t["source_lang"], t["lang_guessed"], t["lang_probability"]) == ("bn-IN", True, 0.62)
+    assert [d.language for d in settings_frames(down)] == [Language.HI_IN]  # repeat request in Hindi
+    assert speaks(down)[0].startswith("माफ़") or "दोबारा" in speaks(down)[0]
+
+
+async def test_sessions_11_and_12_replay():
+    """The user's visit: opening line in Hindi words, Bengali-script thanks, Odia question."""
+    state = TurnState("en-IN", "hi-IN", ("आदित्य", "Aditya"))
+    down, saved = await _router_run(state, lambda text: ok("x"), [
+        T("हाँ, सो आदित्य जी।", Language.HI_IN), T("How are you feeling today?"),
+        T("हाँ डॉक्टर, बस गले में दर्द है।", Language.HI_IN), T("ধন্যবাদ ডক্টর।", Language.HI_IN),
+        T("ଆଉ କିଛି?", Language.OR_IN)])
+    got = [(t["role"], t["source_lang"], t["lang_guessed"]) for t in turns(down)]
+    assert got == [("doctor", "en-IN", False), ("doctor", "en-IN", False), ("patient", "hi-IN", False),
+                   ("patient", "bn-IN", True), ("patient", "od-IN", False)]

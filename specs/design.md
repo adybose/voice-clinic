@@ -432,3 +432,9 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **`turns.skipped`** is stored and returned with the saved turns, so the reloaded transcript shows "Not translated", not "Asked to repeat". Saved turns also carry `source_lang` (the language heard).
 - **Known limit:** a lone one-word reply (a doctor's "ya" heard as हाँ/ହଁ) carries too little signal to tell who spoke; it goes to that language's side.
 
+### Interpreter: who opens, and spoke vs guessed languages (30 Nov 2026, sessions 11–12)
+- **The doctor opens every session:** the first utterance is the doctor's whatever its language (`role_source="first_turn"`). In session 11 the doctor's "Haan, so Aditya ji" came back as Hindi and went to the patient.
+- **Addressing the patient by name** with an honorific ("Aditya ji", "आदित्य जी", "Mr. Aditya", "Aditya babu") is the doctor (`role_source="name"`), using `names.name_key` against the patient's booked and English names.
+- **More scripts:** Bengali, Gujarati, Gurmukhi, Tamil, Telugu and Malayalam are detected and normalised. Any Indian language other than the doctor's counts as the patient's side and is translated from that language. Replies and repeat requests go out in the heard language only if we have a voice and lines for it (hi/od/kn/en); otherwise in the session's patient language.
+- **Spoke vs guessed:** Sarvam's language code and the written script are compared. When they disagree (session 12: code `hi-IN`, text "ধন্যবাদ ডক্টর।" in Bengali script), the script decides and the language is a **guess**. A Sarvam `language_probability` below 0.75 (read from `TranscriptionFrame.result`) also makes it a guess. Stored in `turns.lang_guessed` / `turns.lang_probability`. The app shows "Guessed Bengali" (muted) or "Spoke Odia". The "seems to be speaking X" hint counts only confident turns.
+

@@ -128,6 +128,17 @@ def is_filler(text: str) -> bool:
     return bool(words) and all(w in FILLERS for w in words)
 
 
+def _probability(frame) -> float | None:
+    """Sarvam's language_probability from the STT result, when present."""
+    result = getattr(frame, "result", None)
+    if isinstance(result, list):
+        result = result[0] if result else None
+    if isinstance(result, dict):
+        p = result.get("language_probability")
+        return float(p) if isinstance(p, (int, float)) else None
+    return None
+
+
 def word_count(text: str) -> int:
     return len(text.split())
 
@@ -214,6 +225,7 @@ class TurnRouter(FrameProcessor):
             else:
                 # Another language means another speaker: relay the held words on their own first.
                 await self._relay(held_text, held_lang, held_vad, unfinished=True)
+        self._probability = _probability(frame)
         if is_unfinished(text):
             self._held = (text, language, vad_stop, self._clock())
             self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
@@ -240,7 +252,7 @@ class TurnRouter(FrameProcessor):
 
     async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False) -> None:
         stt_ms = int((self._clock() - vad_stop) * 1000)
-        decision = self.state.decide(text, language)
+        decision = self.state.decide(text, language, getattr(self, "_probability", None))
         await self._status("translating")
         result: Translation = await self._translate(
             text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
@@ -261,6 +273,8 @@ class TurnRouter(FrameProcessor):
             "role_source": decision.role_source,
             "detected_lang": decision.detected_lang,
             "source_lang": decision.speaker_lang,
+            "lang_guessed": decision.language_guessed,
+            "lang_probability": decision.language_probability,
             "target_lang": decision.listener_lang,
             "source_text": text,
             "corrected_text": result.corrected_source,
@@ -283,7 +297,7 @@ class TurnRouter(FrameProcessor):
         # Unsure: ask the same speaker to repeat, in their own language. Otherwise relay.
         # Either way the words are spoken in the speaker's voice.
         if result.unsure:
-            spoken, to_lang, listener = self.state.repeat_line(decision), decision.speaker_lang, decision.role
+            spoken, to_lang, listener = self.state.repeat_line(decision), self.state.spoken_lang(decision), decision.role
         else:
             spoken, to_lang, listener = result.text, decision.listener_lang, decision.listener
         voice = speaker_voice

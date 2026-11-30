@@ -1,16 +1,29 @@
 """Language codes, names and script-based language detection."""
 
 HINDI, ODIA, KANNADA, ENGLISH = "hi-IN", "od-IN", "kn-IN", "en-IN"
+# Other Indian languages a patient may slip into; recognised (and translated from),
+# but not offered as session languages.
+BENGALI, GUJARATI, PUNJABI, TAMIL, TELUGU, MALAYALAM = "bn-IN", "gu-IN", "pa-IN", "ta-IN", "te-IN", "ml-IN"
 PATIENT_LANGS = (HINDI, ODIA)
 DOCTOR_LANGS = (ENGLISH, KANNADA)
+INDIAN_LANGS = (HINDI, ODIA, KANNADA, BENGALI, GUJARATI, PUNJABI, TAMIL, TELUGU, MALAYALAM)
 
-LANG_NAMES = {HINDI: "Hindi", ODIA: "Odia", KANNADA: "Kannada", ENGLISH: "English"}
+LANG_NAMES = {
+    HINDI: "Hindi", ODIA: "Odia", KANNADA: "Kannada", ENGLISH: "English", BENGALI: "Bengali",
+    GUJARATI: "Gujarati", PUNJABI: "Punjabi", TAMIL: "Tamil", TELUGU: "Telugu", MALAYALAM: "Malayalam",
+}
 
-# Unicode blocks. Devanagari covers Hindi (and Bhojpuri, served as Hindi).
+# Unicode blocks. Devanagari covers Hindi (and Bhojpuri and Marathi, served as Hindi).
 _SCRIPTS = (
     (HINDI, 0x0900, 0x097F),
+    (BENGALI, 0x0980, 0x09FF),
+    (PUNJABI, 0x0A00, 0x0A7F),
+    (GUJARATI, 0x0A80, 0x0AFF),
     (ODIA, 0x0B00, 0x0B7F),
+    (TAMIL, 0x0B80, 0x0BFF),
+    (TELUGU, 0x0C00, 0x0C7F),
     (KANNADA, 0x0C80, 0x0CFF),
+    (MALAYALAM, 0x0D00, 0x0D7F),
 )
 
 MIN_SHARE = 0.6
@@ -59,7 +72,10 @@ def normalise_lang(code: str | None) -> str | None:
     if not code:
         return None
     base = code.split("-")[0].lower()
-    return {"hi": HINDI, "od": ODIA, "or": ODIA, "kn": KANNADA, "en": ENGLISH}.get(base)
+    return {
+        "hi": HINDI, "mr": HINDI, "od": ODIA, "or": ODIA, "kn": KANNADA, "en": ENGLISH, "bn": BENGALI,
+        "gu": GUJARATI, "pa": PUNJABI, "ta": TAMIL, "te": TELUGU, "ml": MALAYALAM,
+    }.get(base)
 
 
 def lang_name(code: str) -> str:

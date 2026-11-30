@@ -184,7 +184,7 @@ export default function SessionControls({
       )}
       {(() => {
         const lastTwo = turns.filter((t) => t.role === "patient" && !t.skipped).slice(-2);
-        const spoke = lastTwo.length === 2 ? lastTwo.map((t) => otherLanguage(t, patientLang)) : [];
+        const spoke = lastTwo.length === 2 ? lastTwo.map((t) => (t.lang_guessed ? null : otherLanguage(t, patientLang))) : [];
         return spoke.length === 2 && spoke[0] && spoke[0] === spoke[1] ? (
           <p className="notice" role="note">
             The patient seems to be speaking {spoke[0]}. Stop and switch “Patient speaks” to {spoke[0]} if needed.

@@ -20,7 +20,7 @@ def test_detect_script(text, expected):
     assert detect_script(text) == expected
 
 
-@pytest.mark.parametrize("code,expected", [("hi-IN", "hi-IN"), ("or-IN", "od-IN"), ("od", "od-IN"), ("KN-in", "kn-IN"), ("ta-IN", None), (None, None)])
+@pytest.mark.parametrize("code,expected", [("hi-IN", "hi-IN"), ("or-IN", "od-IN"), ("od", "od-IN"), ("KN-in", "kn-IN"), ("ta-IN", "ta-IN"), ("xx-IN", None), (None, None)])
 def test_normalise_lang(code, expected):
     assert normalise_lang(code) == expected
 

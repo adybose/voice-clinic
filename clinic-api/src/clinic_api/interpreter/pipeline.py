@@ -38,6 +38,7 @@ class SessionInfo:
     doctor_gender: str | None = None
     patient_gender: str | None = None
     prescription_lines: tuple[str, ...] = ()  # kind=prescription: what the doctor wrote, for consistent terms
+    patient_names: tuple[str, ...] = ()  # name as booked and in English, to spot the doctor addressing them
 
 
 def voices(info: SessionInfo, settings: Settings) -> dict[str, str | None]:
@@ -78,7 +79,7 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
                                     speaker_gender=gender, background=background)
 
     router = TurnRouter(
-        TurnState(info.doctor_lang, info.patient_lang),
+        TurnState(info.doctor_lang, info.patient_lang, info.patient_names),
         translate,
         save_turn=lambda record: store.save_turn(info.session_id, record),
         stop_secs=stop_secs,
