@@ -241,14 +241,16 @@ async def book_appointment(
         return out
 
     patient = booking.upsert_patient(session, phone, name=req.name, age=req.age, language=lang)
-    existing = booking.upcoming_appointment(session, patient.id, now, settings.demo_timezone)
+    department = booking.booking_department(result.department, req.age)
+    # A repeat caller is only "already booked" for the same department; a
+    # different problem gets its own visit.
+    existing = booking.upcoming_appointment(session, patient.id, now, settings.demo_timezone, department)
     if existing:
         session.commit()
         out = _booking_out(existing, lang, settings, today, already=True)
         _log_tool(session, "book_appointment", t0, req.model_dump(), out)
         return out
 
-    department = booking.booking_department(result.department, req.age)
     claimed = booking.claim_earliest_slot(session, department, now)
     if claimed is None:
         session.commit()
@@ -259,9 +261,9 @@ async def book_appointment(
 
     slot, doctor = claimed
     complaint_en = result.complaint_en
-    extras = [f"Since: {since_en}." if since_en else "", f"Current medicines: {meds_en}." if meds_en else ""]
+    extras = [f"Since: {_sentence(since_en)}" if since_en else "", f"Current medicines: {_sentence(meds_en)}" if meds_en else ""]
     if complaint_en and any(extras):
-        complaint_en = " ".join([complaint_en.rstrip(".") + ".", *[e for e in extras if e]])
+        complaint_en = " ".join([_sentence(complaint_en), *[e for e in extras if e]])
     appt = Appointment(
         patient_id=patient.id,
         slot_id=slot.id,
@@ -280,6 +282,11 @@ async def book_appointment(
     out = _booking_out(booking.Upcoming(appt, slot, doctor), lang, settings, today, already=False)
     _log_tool(session, "book_appointment", t0, req.model_dump(), {**out, "triage_source": result.source})
     return out
+
+
+def _sentence(text: str) -> str:
+    """Exactly one full stop at the end."""
+    return text.strip().rstrip(".।") + "."
 
 
 def _booking_out(up: booking.Upcoming, lang: str, settings: Settings, today, *, already: bool) -> dict:

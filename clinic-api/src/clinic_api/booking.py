@@ -46,18 +46,23 @@ def find_patient(session: Session, phone: str) -> Patient | None:
     return session.exec(select(Patient).where(Patient.phone == phone)).first()
 
 
-def upcoming_appointment(session: Session, patient_id: int, now: datetime, tz: str) -> Upcoming | None:
-    """Earliest booked appointment from the start of today (local) onwards."""
+def upcoming_appointment(
+    session: Session, patient_id: int, now: datetime, tz: str, department: str | None = None
+) -> Upcoming | None:
+    """Earliest booked appointment from the start of today (local) onwards,
+    optionally only in one department."""
     local_midnight = datetime.combine(now.astimezone(ZoneInfo(tz)).date(), time(0), tzinfo=ZoneInfo(tz))
-    row = session.exec(
+    query = (
         select(Appointment, Slot, Doctor)
         .join(Slot, Slot.id == Appointment.slot_id)
         .join(Doctor, Doctor.id == Slot.doctor_id)
         .where(Appointment.patient_id == patient_id)
         .where(Appointment.status == AppointmentStatus.BOOKED)
         .where(Slot.start_at >= local_midnight.astimezone(UTC))
-        .order_by(Slot.start_at)
-    ).first()
+    )
+    if department is not None:
+        query = query.where(Appointment.department == department)
+    row = session.exec(query.order_by(Slot.start_at)).first()
     return Upcoming(*row) if row else None
 
 

@@ -119,7 +119,7 @@ def test_normal_booking(api, engine, ai):
         appt = s.exec(select(Appointment)).one()
         assert appt.complaint_original == STOMACH
         assert appt.complaint_en.startswith("Stomach pain for 3 days, with fever.")
-        assert "Since: EN[3 दिन]." in appt.complaint_en and "Current medicines: EN[कोई नहीं]." in appt.complaint_en
+        assert appt.complaint_en == "Stomach pain for 3 days, with fever. Since: EN[3 दिन]. Current medicines: EN[कोई नहीं]."
         assert (appt.since_when, appt.language) == ("3 दिन", "hi-IN")
         assert s.get(Slot, appt.slot_id).status == "booked"
         p = s.exec(select(Patient)).one()
@@ -174,6 +174,32 @@ def test_repeat_caller_not_double_booked(api, engine):
         assert len(s.exec(select(Appointment)).all()) == 1
         p = s.exec(select(Patient)).one()
         assert (p.name, p.age) == ("रमेश कुमार", 35)
+
+
+def test_repeat_caller_with_a_different_problem_gets_a_new_visit(api, engine, ai):
+    ai["gemini"].data = lambda p: {"is_emergency": False, "reason": "", "department": "ENT",
+                                   "complaint_en": "Sore throat."}
+    first = book(api, complaint="मुझे गले में दर्द है।")
+    ai["gemini"].data = gm
+    second = book(api, complaint="पेट में दर्द है")
+    assert first["department"] == "ENT" and second["department"] == "General Medicine"
+    assert second["booked"] is True and second["already_booked"] is False
+    assert second["appointment_id"] != first["appointment_id"]
+    with Session(engine) as s:
+        assert len(s.exec(select(Appointment)).all()) == 2
+
+
+def test_complaint_text_has_single_full_stops(api, engine, ai):
+    async def translate(text, source, target, **kw):
+        return {"दो दिन से।": "For two days.", "पैरासिटामोल लिया था।": "I had taken Paracetamol."}[text]
+    ai["sarvam"].translate = translate
+    ai["gemini"].data = lambda p: {"is_emergency": False, "reason": "", "department": "ENT",
+                                   "complaint_en": "I have a sore throat."}
+    book(api, complaint="मुझे गले में दर्द है।", since_when="दो दिन से।", current_medicines="पैरासिटामोल लिया था।")
+    with Session(engine) as s:
+        assert s.exec(select(Appointment)).one().complaint_en == (
+            "I have a sore throat. Since: For two days. Current medicines: I had taken Paracetamol."
+        )
 
 
 def test_no_slots(api, engine, ai):
