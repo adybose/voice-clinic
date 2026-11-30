@@ -177,12 +177,17 @@ async def test_echo_gate_opens_after_the_tail():
     assert not gate.muted
 
 
+partials: list[str] = []  # texts the router asked to translate as cut-off ("partial")
+
+
 async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, clock=None, delete_turn=None):
     """Runs TurnRouter over frames. `translation` is a Translation or a function (text) -> Translation."""
     saved = []
 
-    async def translate(text, src, dst, role, context, gender=None):
+    async def translate(text, src, dst, role, context, gender=None, **kw):
         saved.append(("translate", text, src, dst, role, [(c.role, c.text) for c in context]))
+        if kw.get("partial"):
+            partials.append(text)
         return translation(text) if callable(translation) else translation
 
     def save(record):
@@ -569,7 +574,7 @@ async def test_speaker_gender_reaches_the_translator():
 async def test_router_passes_the_speakers_gender():
     got = []
 
-    async def translate(text, src, dst, role, context, gender=None):
+    async def translate(text, src, dst, role, context, gender=None, **kw):
         got.append((role, gender))
         return Translation("नमस्ते", False, "", "gemini", 500)
 
@@ -890,7 +895,7 @@ async def _router_with_terms(state, translation, frames, **kw):
     from clinic_api.interpreter.keyterms import keyterms_for
     saved = []
 
-    async def translate(text, src, dst, role, context, gender=None):
+    async def translate(text, src, dst, role, context, gender=None, **kw):
         saved.append(("translate", text))
         return translation
 
@@ -1097,3 +1102,42 @@ async def test_orphan_is_not_joined_with_the_other_speaker_or_after_long():
     finally:
         processors.REJOIN_SECS = old
     assert _removed(down) == []
+
+
+
+def test_follow_on_after_the_doctor_is_one_way():
+    s = TurnState("en-IN", "hi-IN")
+    s.turns_seen = 1
+    assert s.decide("जी।", "hi-IN", 0.65, follow_on=DOCTOR).role == PATIENT
+    assert s.decide("Thank you.", "en-IN", 1.0, follow_on=PATIENT).role == PATIENT
+    d = s.decide("In your tonsils.", "en-IN", 1.0, follow_on=DOCTOR)
+    assert (d.role, d.role_source) == (DOCTOR, "follow_on")
+
+
+async def test_phantom_one_word_is_dropped_but_a_confident_short_answer_is_kept():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    unsure = Translation("", True, "too short", "gemini", 300)
+    f = T("जी।", Language.HI_IN)
+    f.result = {"language_probability": 0.65}
+    down, saved = await _router_run(state, unsure, [f])
+    assert turns(down) == [] and speaks(down) == [] and not [x for x in saved if not isinstance(x, tuple)]
+    g = T("हाँ।", Language.HI_IN)
+    g.result = {"language_probability": 0.95}
+    down, _ = await _router_run(state, unsure, [g])
+    assert turns(down)[0]["skipped"] is True
+
+
+async def test_long_cut_off_is_translated_as_far_as_it_goes():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, ok("और आप ठीक हो जाएंगे…"),
+                                    [T("And you'll be fine in."), SleepFrame(sleep=0.2)], hold_secs=0.05)
+    assert "And you'll be fine in." in partials
+    assert speaks(down) == ["और आप ठीक हो जाएंगे…"]
+
+
+def test_partial_note_in_the_input():
+    from clinic_api.interpreter.translate import PARTIAL_NOTE, build_input
+    assert PARTIAL_NOTE in build_input("And you'll be fine in.", "doctor", [], partial=True)
+    assert PARTIAL_NOTE not in build_input("And you'll be fine.", "doctor", [])

@@ -138,7 +138,9 @@ HESITATIONS = {"uh", "um", "uhm", "er", "erm", "hm", "mhm", "हम्म", "ह
 CONTEXT_MAX_WORDS = 5
 REJOIN_SECS = 10.0  # a skipped cut-off can still be joined with the same speaker's next words this long
 STT_GRACE_SECS = 3.0  # after the speaker stops again, how long to wait for that speech's transcript
-LOW_RECOGNITION = 0.3  # Sarvam language_probability below this: the recogniser barely heard words  # the translator's "who said it" can relabel only turns this short
+LOW_RECOGNITION = 0.3
+PHANTOM_CONFIDENCE = 0.8  # a 1-2 word unclear turn below this is a sound turned into a word ("aaaa" -> "जी")
+PARTIAL_MIN_WORDS = 4  # a cut-off this long that nobody continued is translated as far as it goes  # Sarvam language_probability below this: the recogniser barely heard words  # the translator's "who said it" can relabel only turns this short
 
 # Not stripped from the start or end of a longer sentence: real words there ("A tablet…", "आ गया").
 KEEP_AT_EDGE = {"a", "अ", "आ", "ଆ"}
@@ -411,11 +413,13 @@ class TurnRouter(FrameProcessor):
                 # A lone cut-off ("That.", "And"): never guessed at, not translated.
                 prior = Translation("", True, "cut off", "none", 0)
             # An unclear turn nobody continued: now ask to repeat (prior result, no new translation).
+            # A long cut-off nobody continued: translate what is there ("…you'll be fine in…").
             await self._relay(text, language, vad_stop, unfinished=prior is None or prior.source == "none",
-                              prior=prior, may_wait=False)
+                              prior=prior, may_wait=False,
+                              partial=prior is None and word_count(text) >= PARTIAL_MIN_WORDS)
 
     async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False,
-                     prior: Translation | None = None, may_wait: bool = True) -> None:
+                     prior: Translation | None = None, may_wait: bool = True, partial: bool = False) -> None:
         stt_ms = int((self._clock() - vad_stop) * 1000)
         decision = self.state.decide(text, language, getattr(self, "_probability", None),
                                      getattr(self, "_turn_follow_on", None))
@@ -423,9 +427,10 @@ class TurnRouter(FrameProcessor):
             result = prior
         else:
             await self._status("translating")
+            extra = {"partial": True} if partial else {}
             result = await self._translate(
                 text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
-                self._genders.get(decision.role),
+                self._genders.get(decision.role), **extra,
             )
         decision, result = self._who_said_it(decision, result, text)
         # The patient said it in the doctor's language ("Thank you"): the doctor understood it.
@@ -441,6 +446,13 @@ class TurnRouter(FrameProcessor):
             self._flush_task = self.create_task(self._flush_later(), name="flush_unclear_turn")
             logger.debug(f"unclear, waiting for more: {text!r}")
             await self._status(f"listening_{decision.role}")
+            return
+        p = decision.language_probability
+        if (skipped and not unfinished and word_count(text) <= SHORT_WORDS and p is not None
+                and p < PHANTOM_CONFIDENCE):
+            # "aaaa" recognised as "जी।": a sound, not a word. Not saved or shown.
+            logger.info(f"dropping a likely phantom word {text!r} (confidence {p:.2f})")
+            await self._status(f"listening_{self.state.expected}")
             return
         if skipped:
             result.reason = result.reason or "too short to translate"

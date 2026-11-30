@@ -241,4 +241,14 @@ describe("patient speaking another language", () => {
     act(() => box.events!.onTurnRemoved!(5));
     expect(screen.queryByText("you just need to")).not.toBeInTheDocument();
   });
+
+  it("shows 'heard' only when it is in the same script; otherwise as a tooltip", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn({ id: 6, role: "doctor", source_text: "से आ।", corrected_text: "Say aa.",
+      translated_text: "आ करिए।", unsure: false, relayed: true }));
+    expect(screen.queryByText(/heard:/)).not.toBeInTheDocument();
+    expect(screen.getByText("Say aa.")).toHaveAttribute("title", "Recognised as: से आ।");
+  });
 });

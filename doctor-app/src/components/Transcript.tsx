@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { LANG_LABEL } from "../lang";
+import { LANG_LABEL, scriptOf } from "../lang";
 import type { InterpreterTurn, LangCode } from "../types";
 
 const OTHER_NAMES: Record<string, string> = {
@@ -46,6 +46,7 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
     <ol className="transcript" aria-label="Transcript">
       {turns.map((t) => {
         const fromPatient = t.role === "patient";
+        const sameScript = !t.corrected_text || scriptOf(t.corrected_text) === scriptOf(t.source_text);
         const srcLang = t.source_lang ?? (fromPatient ? patientLang : "en-IN");
         return (
           <li
@@ -67,10 +68,11 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
               )}
               {!t.skipped && <Latency ms={t.total_ms} />}
             </div>
-            <p className="turn-src" lang={srcLang}>
+            <p className="turn-src" lang={srcLang}
+              title={t.corrected_text && !sameScript ? `Recognised as: ${t.source_text}` : undefined}>
               {t.corrected_text ?? t.source_text}
             </p>
-            {t.corrected_text && (
+            {t.corrected_text && sameScript && (
               <p className="turn-heard" lang={srcLang}>
                 heard: {t.source_text}
               </p>

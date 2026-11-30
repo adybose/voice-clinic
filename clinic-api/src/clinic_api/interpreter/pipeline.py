@@ -75,9 +75,9 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     if info.kind == "prescription" and info.prescription_lines:
         background = "The doctor is explaining this written prescription:\n" + "\n".join(info.prescription_lines)
 
-    async def translate(text: str, src: str, dst: str, role: str, context, gender: str | None):
+    async def translate(text: str, src: str, dst: str, role: str, context, gender: str | None, partial: bool = False):
         return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context,
-                                    speaker_gender=gender, background=background)
+                                    speaker_gender=gender, background=background, partial=partial)
 
     router = TurnRouter(
         TurnState(info.doctor_lang, info.patient_lang, info.patient_names),

@@ -102,9 +102,11 @@ class TurnState:
             role, source = DOCTOR, "first_turn"
         elif self.addresses_patient(transcript):
             role, source = DOCTOR, "name"
-        elif follow_on in (DOCTOR, PATIENT) and len(transcript.split()) <= FOLLOW_ON_WORDS:
+        elif (follow_on in (DOCTOR, PATIENT) and len(transcript.split()) <= FOLLOW_ON_WORDS
+              and (follow_on == PATIENT or detected in (None, self.doctor_lang))):
             # Started before the previous turn's translation was played: the same person
-            # continuing ("ठीक है डॉक्टर।" … "Thank you."), whatever the language.
+            # continuing. A patient adds English ("ठीक है डॉक्टर।" … "Thank you."); but a lone
+            # word in the patient's language right after the doctor is the patient reacting.
             role, source = follow_on, "follow_on"
         elif detected and self.doctor_lang != self.patient_lang:
             if detected == self.doctor_lang:

@@ -475,3 +475,9 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 ### Interpreter: rejoining a cut-off after a long pause (30 Nov 2026, 21:4x visit)
 - When a held cut-off is flushed and skipped (nothing spoken), the router keeps it for `REJOIN_SECS` (10 s). If the same speaker's next words (same language, nothing relayed in between) arrive in that time, they are joined with it and translated as one sentence. The skipped turn is deleted (`store.delete_turn`) and the app removes it (`turn_removed` message). Example: "Yeah, so I've written it this you just need to" … (pause longer than the hold) … "take it for 5 days, twice a day." Normal turns get no added delay.
 
+### Interpreter: one-way follow-on, phantom words, partial sentences (30 Nov 2026, 21:5x visit)
+- **Follow-on is one-way:** after a patient turn, a quick short follow-on stays the patient's in any language ("…थैंक यू"). After a doctor turn, it stays the doctor's only if the words are in the doctor's language; a lone Hindi "जी।" right after the doctor's English is the patient reacting.
+- **Phantom words dropped:** an unclear turn of ≤2 words (not a cut-off) with recognition confidence < 0.8 is not saved or shown. A patient's "aaaa" came back as "जी।" (0.65). Real short answers score ~0.9–1.0.
+- **Long cut-offs translated as far as they go:** a held sentence of ≥4 words that nobody continued is translated with `partial=True` (the input asks for the words exactly as they are, ending with "…", never unsure for being incomplete). Example: "And you'll be fine in." (the recogniser dropped "3-5 days").
+- **App:** "heard: …" is shown only when it is in the same script as the shown words; otherwise it is a tooltip ("Recognised as: से आ।").
+

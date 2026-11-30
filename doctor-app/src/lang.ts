@@ -39,3 +39,17 @@ export function initials(name: string): string {
     .map((w) => w[0]!.toUpperCase())
     .join("");
 }
+
+
+/** The writing system of a text: decides whether "heard: …" is worth showing beside it. */
+export function scriptOf(text: string): "latin" | "devanagari" | "odia" | "kannada" | "other" | null {
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    if (cp >= 0x0900 && cp <= 0x097f) return "devanagari";
+    if (cp >= 0x0b00 && cp <= 0x0b7f) return "odia";
+    if (cp >= 0x0c80 && cp <= 0x0cff) return "kannada";
+    if (/[A-Za-z]/.test(ch)) return "latin";
+    if (cp > 0x024f && /\p{L}/u.test(ch)) return "other";
+  }
+  return null;
+}

@@ -77,8 +77,13 @@ class ContextTurn:
     text: str
 
 
+PARTIAL_NOTE = ("These words were cut off by a pause: translate them exactly as they are, ending with '…'; "
+                "do not complete them and do not mark them unsure for being incomplete.")
+
+
 def build_input(
     text: str, role: str, context: list[ContextTurn], speaker_gender: str | None = None, background: str | None = None,
+    partial: bool = False,
 ) -> str:
     lines = []
     if background:
@@ -94,6 +99,8 @@ def build_input(
         lines.append("")
     lines.append(f"New words to translate (recognised as the {role}; it may be the other person):")
     lines.append(text)
+    if partial:
+        lines += ["", PARTIAL_NOTE]
     return "\n".join(lines)
 
 
@@ -109,7 +116,7 @@ def _in_script(text: str, lang: str) -> bool:
 async def translate_turn(
     text: str, src: str, dst: str, gemini: GeminiClient, sarvam: SarvamClient,
     *, role: str = "speaker", context: list[ContextTurn] | None = None, speaker_gender: str | None = None,
-    background: str | None = None,
+    background: str | None = None, partial: bool = False,
 ) -> Translation:
     t0 = time.monotonic()
 
@@ -121,7 +128,8 @@ async def translate_turn(
         return done("", True, "too short to translate", "none")
     try:
         res = await gemini.generate_json(
-            build_input(text, role, context or [], speaker_gender, background), system=system_prompt(src, dst, text),
+            build_input(text, role, context or [], speaker_gender, background, partial),
+            system=system_prompt(src, dst, text),
             schema=SCHEMA, live=True
         )
         data = res.data if isinstance(res.data, dict) else {}
