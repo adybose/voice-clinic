@@ -76,7 +76,7 @@ export default function SessionControls({
         onTurn: (t) =>
           setTurns((list) => [
             ...list.filter((x) => x.id !== t.id),
-            { ...t, pending: Boolean(t.translated_text) && !t.skipped },
+            { ...t, pending: Boolean(t.translated_text) && !t.skipped && t.relayed !== false },
           ]),
         onTiming: (id, tts, total) =>
           setTurns((list) =>

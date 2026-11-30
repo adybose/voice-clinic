@@ -211,4 +211,14 @@ describe("patient speaking another language", () => {
     expect(screen.queryByText("Spoke Bengali")).not.toBeInTheDocument();
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
+
+  it("shows a turn the listener understood directly with its translation, marked not relayed", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn({ id: 3, role: "doctor", source_text: "मुँह खोलिए।", translated_text: "Open your mouth.",
+      unsure: false, relayed: false, source_lang: "hi-IN", target_lang: "en-IN" }));
+    expect(screen.getByText("Open your mouth.")).toBeInTheDocument();
+    expect(screen.getByText("Not relayed")).toBeInTheDocument();
+  });
 });

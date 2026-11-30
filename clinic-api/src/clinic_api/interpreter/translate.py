@@ -24,9 +24,11 @@ SCHEMA = {
         "corrected_source": {"type": "string"},
         "unsure": {"type": "boolean"},
         "reason": {"type": "string"},
+        "speaker": {"type": "string", "enum": ["doctor", "patient", "unclear"]},
     },
-    "required": ["translation", "corrected_source", "unsure", "reason"],
+    "required": ["translation", "corrected_source", "unsure", "reason", "speaker"],
 }
+EXTRA_WORDS_ALLOWED = 1  # a correction swaps misheard words; it never completes a sentence
 
 
 CONTEXT_CHARS = 200
@@ -42,6 +44,11 @@ def system_prompt(src: str, dst: str, text: str | None = None) -> str:
         "The words come from automatic speech recognition, so a word may be misheard. If a word is clearly a "
         "misrecognition given the conversation (for example 'pen' when the patient spoke about pain), translate the "
         "intended words and put the corrected sentence in corrected_source; otherwise leave corrected_source empty. "
+        "A correction may only replace a misheard word with a similar-sounding one: never add words and never "
+        "complete a cut-off sentence. If the words are a fragment, set unsure=true with reason 'cut off'. "
+        "In speaker, say who most likely said these words given the conversation: 'doctor' (questions, "
+        "instructions such as 'open your mouth' or 'say aa', explanations), 'patient' (symptoms, answers), "
+        "or 'unclear'. "
         "Use the earlier conversation only to understand the new words; translate only the new words. "
         f"Use simple spoken {d} for a person with little schooling, respectful form, no English words "
         f"(unless {d} is English), numbers as words when natural. {terms}"
@@ -58,6 +65,7 @@ class Translation:
     source: str  # gemini | sarvam | none
     latency_ms: int
     corrected_source: str | None = None
+    speaker: str | None = None  # who the translator thinks said it: doctor | patient | None
 
 
 @dataclass
@@ -81,7 +89,7 @@ def build_input(
         lines.append("Earlier conversation (for understanding only):")
         lines += [f"{t.role.capitalize()}: {t.text[:CONTEXT_CHARS]}" for t in context]
         lines.append("")
-    lines.append(f"New words from the {role} to translate:")
+    lines.append(f"New words to translate (recognised as the {role}; it may be the other person):")
     lines.append(text)
     return "\n".join(lines)
 
@@ -102,8 +110,9 @@ async def translate_turn(
 ) -> Translation:
     t0 = time.monotonic()
 
-    def done(out: str, unsure: bool, reason: str, source: str, corrected: str | None = None) -> Translation:
-        return Translation(out, unsure, reason, source, int((time.monotonic() - t0) * 1000), corrected)
+    def done(out: str, unsure: bool, reason: str, source: str, corrected: str | None = None,
+             speaker: str | None = None) -> Translation:
+        return Translation(out, unsure, reason, source, int((time.monotonic() - t0) * 1000), corrected, speaker)
 
     if _letters(text) < 2:
         return done("", True, "too short to translate", "none")
@@ -117,11 +126,16 @@ async def translate_turn(
         unsure = bool(data.get("unsure")) or not out
         reason = str(data.get("reason") or "")
         corrected = str(data.get("corrected_source") or "").strip() or None
+        speaker = data.get("speaker") if data.get("speaker") in ("doctor", "patient") else None
         if corrected and (corrected == text or not _in_script(corrected, src)):
             corrected = None  # only a same-language fix of the transcript counts
+        if corrected and len(corrected.split()) > len(text.split()) + EXTRA_WORDS_ALLOWED:
+            # "That." -> "That I can see.": made up from context, not heard.
+            log.info("rejecting a correction that adds words: %r -> %r", text, corrected)
+            return done("", True, "cut off", "gemini", None, speaker)
         if out and not _in_script(out, dst):
-            return done(out, True, f"translation not in {lang_name(dst)}", "gemini")
-        return done(out, unsure, reason, "gemini", corrected)
+            return done(out, True, f"translation not in {lang_name(dst)}", "gemini", None, speaker)
+        return done(out, unsure, reason, "gemini", corrected, speaker)
     except GeminiUnavailable as e:
         log.warning("interpreter translation falling back to Sarvam: %s", e)
     try:

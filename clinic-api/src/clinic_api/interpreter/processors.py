@@ -10,7 +10,7 @@ import asyncio
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from loguru import logger
 from pipecat.frames.frames import (
@@ -35,7 +35,7 @@ from pipecat.transcriptions.language import Language
 
 from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA, detect_script, normalise_lang
 from clinic_api.interpreter.translate import ContextTurn, Translation
-from clinic_api.interpreter.turns import TurnDecision, TurnState
+from clinic_api.interpreter.turns import TurnDecision, TurnState, other
 
 PIPECAT_LANGUAGE = {HINDI: Language.HI_IN, ODIA: Language.OR_IN, KANNADA: Language.KN_IN, ENGLISH: Language.EN_IN}
 
@@ -132,6 +132,10 @@ FILLERS = {
 AUXILIARIES = {"have", "has", "had", "is", "are", "was", "were", "will", "would", "can", "could", "should", "must"}
 AUX_MIN_WORDS = 4
 
+# Pure hesitation, never a word or an instruction: removed anywhere in a sentence ("no problem. uh, I'll…").
+HESITATIONS = {"uh", "um", "uhm", "er", "erm", "hm", "mhm", "हम्म", "हम्", "उम्म", "उम्"}
+CONTEXT_MAX_WORDS = 5  # the translator's "who said it" can relabel only turns this short
+
 # Not stripped from the start or end of a longer sentence: real words there ("A tablet…", "आ गया").
 KEEP_AT_EDGE = {"a", "अ", "आ", "ଆ"}
 _PUNCT = ".,!?।॥…-\"'—:;"
@@ -154,8 +158,17 @@ def is_filler(text: str) -> bool:
 
 
 def strip_fillers(text: str) -> str:
-    """'Hmm, it seems like you have.' -> 'it seems like you have.' (edges only)."""
+    """'Hmm, it seems like you have.' -> 'it seems like you have.'; 'uh,' anywhere."""
     words = text.split()
+    kept = []
+    for w in words:
+        if _norm_sound(w) in HESITATIONS and len(words) > 1:
+            end = w.strip(",;:")[-1:]
+            if end in SENTENCE_END and kept and not kept[-1].endswith(SENTENCE_END):
+                kept[-1] = kept[-1].rstrip(",;:") + end
+            continue
+        kept.append(w)
+    words = kept or words
     while len(words) > 1 and _is_sound(words[0]) and _norm_sound(words[0]) not in KEEP_AT_EDGE:
         words.pop(0)
     # At the end only when set off by a comma ("…take this, hmm."), so "say ah." keeps its "ah".
@@ -278,6 +291,21 @@ class TurnRouter(FrameProcessor):
             return
         await self._relay(text, language, vad_stop)
 
+    def _who_said_it(self, decision: TurnDecision, result: Translation, text: str) -> tuple[TurnDecision, bool]:
+        """The translator's view of who spoke, for short turns only, never over the first
+        turn or a name. Returns (decision, understood): understood = the words are in the
+        new listener's own language, so there is nothing to relay."""
+        hint = result.speaker
+        if (hint not in ("doctor", "patient") or hint == decision.role
+                or decision.role_source in ("first_turn", "name") or word_count(text) > CONTEXT_MAX_WORDS):
+            return decision, False
+        words_lang = self._lang_of(text, decision.detected_lang)
+        understood = not result.unsure and words_lang == self.state.lang_of(other(hint))
+        if not (result.unsure or understood):
+            return decision, False
+        logger.info(f"relabelling {text!r} {decision.role}->{hint} from the conversation")
+        return replace(decision, role=hint, role_source="context"), understood
+
     @staticmethod
     def _lang_of(text: str, language: str | None) -> str | None:
         return normalise_lang(language) or detect_script(text)
@@ -293,8 +321,12 @@ class TurnRouter(FrameProcessor):
         self._flush_task = None
         if held is not None:
             text, language, vad_stop, _, prior = held
+            if prior is None and word_count(text) <= SHORT_WORDS:
+                # A lone cut-off ("That.", "And"): never guessed at, not translated.
+                prior = Translation("", True, "cut off", "none", 0)
             # An unclear turn nobody continued: now ask to repeat (prior result, no new translation).
-            await self._relay(text, language, vad_stop, unfinished=prior is None, prior=prior, may_wait=False)
+            await self._relay(text, language, vad_stop, unfinished=prior is None or prior.source == "none",
+                              prior=prior, may_wait=False)
 
     async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False,
                      prior: Translation | None = None, may_wait: bool = True) -> None:
@@ -308,7 +340,8 @@ class TurnRouter(FrameProcessor):
                 text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
                 self._genders.get(decision.role),
             )
-        skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS)
+        decision, understood = self._who_said_it(decision, result, text)
+        skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS or decision.role_source == "context")
         if result.unsure and not skipped and may_wait:
             # The speaker may only have paused: wait for more before interrupting with "please repeat".
             self.state.turns_seen -= 1  # decided again when relayed
@@ -340,12 +373,16 @@ class TurnRouter(FrameProcessor):
             "unsure": result.unsure,
             "skipped": skipped,
             "reason": result.reason,
-            "voice": None if skipped else speaker_voice,
+            "voice": None if skipped or understood else speaker_voice,
+            "relayed": not (skipped or understood),
             "stt_ms": stt_ms,
             "translate_ms": result.latency_ms,
         }))
-        if skipped:
-            logger.info(f"turn {turn_id}: short and unclear, not relayed: {text!r}")
+        if skipped or understood:
+            if understood:
+                # The listener understood these words directly (the doctor spoke Hindi to a Hindi patient).
+                self._history = (self._history + [ContextTurn(decision.role, text)])[-CONTEXT_TURNS:]
+            logger.info(f"turn {turn_id}: not relayed ({'understood' if understood else 'short and unclear'}): {text!r}")
             await self._status(f"listening_{self.state.expected}")
             return
         if not result.unsure:

@@ -116,6 +116,7 @@ export interface InterpreterTurn {
   translated_text: string | null;
   unsure: boolean;
   skipped?: boolean;
+  relayed?: boolean; // false: nothing was spoken (skipped, or the listener understood the words directly)
   /** Translation received but its audio has not started yet. */
   pending?: boolean;
   reason?: string;

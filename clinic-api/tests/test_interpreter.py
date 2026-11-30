@@ -283,9 +283,17 @@ async def test_held_fragment_is_translated_alone_after_the_wait():
     from pipecat.tests.utils import SleepFrame
 
     state = TurnState("en-IN", "hi-IN")
-    down, saved = await _router_run(state, ok("ठीक है, तो"), [T("Okay, so"), SleepFrame(sleep=0.2)], hold_secs=0.05)
-    assert [x[1] for x in saved if isinstance(x, tuple)] == ["Okay, so"]
-    assert speaks(down) == ["ठीक है, तो"]
+    down, saved = await _router_run(state, ok("ठीक है, तो आप"), [T("Okay, so you"), SleepFrame(sleep=0.2)], hold_secs=0.05)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["Okay, so you"]
+    assert speaks(down) == ["ठीक है, तो आप"]
+
+
+async def test_lone_short_fragment_is_skipped_without_translating():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, ok("मैं देख सकता हूँ।"), [T("That."), SleepFrame(sleep=0.2)], hold_secs=0.05)
+    assert [x for x in saved if isinstance(x, tuple)] == []  # translator never called
+    assert speaks(down) == [] and turns(down)[0]["skipped"] is True
 
 
 async def test_router_never_speaks_anything_but_translation_or_repeat():
@@ -778,3 +786,77 @@ async def test_unclear_doctor_turn_asks_in_english_after_waiting():
     assert len([x for x in saved if isinstance(x, tuple)]) == 1  # not translated twice
     assert [d.language for d in settings_frames(down)] == [Language.EN_IN]
     assert len(speaks(down)) == 1 and turns(down)[0]["skipped"] is False
+
+
+def _gemini_returning(data):
+    class G:
+        async def generate_json(self, *a, **k):
+            from clinic_api.ai.gemini import GeminiResult
+            return GeminiResult(data, "m", 5, 1)
+    return G()
+
+
+async def test_a_correction_may_not_add_words():
+    from clinic_api.interpreter.translate import translate_turn
+    r = await translate_turn("That.", "en-IN", "hi-IN", _gemini_returning(
+        {"translation": "मैं देख सकता हूँ।", "corrected_source": "That I can see.", "unsure": False, "reason": "",
+         "speaker": "doctor"}), None)
+    assert (r.unsure, r.corrected_source, r.reason, r.speaker) == (True, None, "cut off", "doctor")
+    r = await translate_turn("Now see this medicines.", "en-IN", "hi-IN", _gemini_returning(
+        {"translation": "अब इन दवाओं को देखिए।", "corrected_source": "Now see these medicines.", "unsure": False,
+         "reason": "", "speaker": "unclear"}), None)
+    assert (r.unsure, r.corrected_source, r.speaker) == (False, "Now see these medicines.", None)
+
+
+def test_mid_sentence_hesitations_are_removed():
+    from clinic_api.interpreter.processors import strip_fillers
+    assert strip_fillers("no problem. uh, I'll give you some medicines.") == "no problem. I'll give you some medicines."
+    assert strip_fillers("Okay, so uh let's take a look.") == "Okay, so let's take a look."
+    assert strip_fillers("Stick your tongue out, say ah.") == "Stick your tongue out, say ah."
+
+
+def _hinted(table):
+    def tr(text):
+        unsure, out, speaker = table[text]
+        return Translation(out, unsure, "", "gemini", 500, None, speaker)
+    return tr
+
+
+async def test_session_18_replay():
+    state = TurnState("en-IN", "hi-IN", ("आदित्य", "Aditya"))
+    state.turns_seen = 1
+    table = {
+        "Okay, so let's take a look.": (False, "ठीक है, देख लेते हैं।", "doctor"),
+        "से आ।": (True, "", "doctor"),
+        "So I can see.": (False, "तो मैं देख सकता हूँ।", "doctor"),
+        "There is some inflammation.": (False, "थोड़ी सूजन है।", "doctor"),
+    }
+    down, saved = await _router_run(state, _hinted(table), [
+        T("Okay, so uh let's take a look."), T("से आ।", Language.HI_IN), T("So I can see."), T("That."),
+        SleepFrame(sleep=0.15), T("There is some inflammation.")], hold_secs=0.05)
+    t = turns(down)
+    assert [(x["role"], x["skipped"]) for x in t] == [
+        ("doctor", False), ("doctor", True), ("doctor", False), ("doctor", True), ("doctor", False)]
+    assert t[1]["role_source"] == "context"  # "say aa" heard as Hindi, placed by the conversation
+    assert speaks(down) == ["ठीक है, देख लेते हैं।", "तो मैं देख सकता हूँ।", "थोड़ी सूजन है।"]
+
+
+async def test_doctor_speaking_the_patients_language_is_not_relayed():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    state.expected = PATIENT
+    down, _ = await _router_run(state, _hinted({"मुँह खोलिए।": (False, "Open your mouth.", "doctor")}),
+                                [T("मुँह खोलिए।", Language.HI_IN)])
+    t = turns(down)[0]
+    assert (t["role"], t["role_source"], t["relayed"], t["translated_text"]) == ("doctor", "context", False, "Open your mouth.")
+    assert speaks(down) == [] and state.expected == PATIENT
+
+
+async def test_long_or_first_turns_are_not_relabelled():
+    state = TurnState("en-IN", "hi-IN")
+    long = "मुझे तीन दिन से गले में बहुत दर्द है।"
+    first = "हाँ, सो आदित्य जी।"
+    down, _ = await _router_run(state, _hinted({first: (False, "हाँ, तो आदित्य जी।", "patient"),
+                                                long: (False, "My throat hurts.", "doctor")}),
+                                [T(first, Language.HI_IN), T(long, Language.HI_IN)])
+    assert [(x["role"], x["role_source"]) for x in turns(down)] == [("doctor", "first_turn"), ("patient", "alternation")]

@@ -60,6 +60,11 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
               ) : (
                 t.unsure && <span className="chip chip-warn">Asked to repeat</span>
               )}
+              {t.relayed === false && !t.skipped && !t.unsure && (
+                <span className="chip chip-muted" title="Said in the listener's own language, so nothing was spoken">
+                  Not relayed
+                </span>
+              )}
               {!t.skipped && <Latency ms={t.total_ms} />}
             </div>
             <p className="turn-src" lang={srcLang}>

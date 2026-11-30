@@ -444,3 +444,12 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **Wait before "please repeat":** when the translator is unsure about a longer turn, it is held for the hold window (2.5 s) with its result. If the same speaker continues, the joined sentence is translated. If the other person speaks, the fragment is skipped quietly. Only after silence is "please repeat" spoken, in the speaker's own language (via `TurnState.spoken_lang`), reusing the stored result.
 - **Known limit:** a patient's "Aaaaa" (after "say ah") may be recognised as a real word (हाँ); it can't be told apart and stays a quiet "Not translated".
 
+### Interpreter: no invented completions; who said it from context (30 Nov 2026, session 18)
+- **Corrections never add words:** the translator's `corrected_source` may only swap misheard words. A correction longer than the heard words by more than one word is rejected and the turn becomes unsure ("cut off"). Session 18: "That." had been "corrected" to "That I can see." and spoken.
+- **Lone fragments:** a held cut-off of ≤2 words that nobody continued is saved as skipped without a translation call.
+- **Who said it, from the conversation:** the translator also returns `speaker` (doctor/patient/unclear) in the same call. For short turns (≤5 words) whose role came from language or alternation (never the first turn or a name):
+  - if it names the other side and the turn is unclear, the turn is relabelled (`role_source="context"`) and skipped. Session 18: the doctor's "say aa" was heard as Hindi "से आ।".
+  - if the words are already in the new listener's language (the doctor speaking Hindi to a Hindi patient), the turn is relabelled, its translation shown, and nothing is spoken ("Not relayed").
+- **Hesitations anywhere:** uh, um, er, hm, हम्म, उम्म are removed inside sentences too; "ah"/"a"/"आ" are kept (real words, "say ah").
+- **Known limit:** words the recogniser drops ("…there is some inflammation" came back as "That.") can't be recovered; the doctor now sees "Not translated" instead of a wrong sentence being spoken.
+
