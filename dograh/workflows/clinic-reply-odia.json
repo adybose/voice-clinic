@@ -1,0 +1,37 @@
+{
+  "name": "clinic-reply-odia",
+  "workflow_id": 7,
+  "saved_version": 1,
+  "model_config": "clinic-odia",
+  "source": "clinic-reply-odia.ts",
+  "direction": "outbound",
+  "started_by": "Clinic API reply.place_call -> POST /api/v1/public/agent/workflow/<Agent UUID>",
+  "agent_uuid_setting": "DOGRAH_REPLY_AGENT_OD",
+  "initial_context": [
+    "question_id",
+    "reply_say (greeting)",
+    "reply_text",
+    "patient_name",
+    "hospital_name",
+    "caller_number (ask_doctor preset)",
+    "household"
+  ],
+  "tools": [
+    "ask_doctor_odia 78e0735f-5e85-47a4-8db8-10b2e1b14b04"
+  ],
+  "webhook": {
+    "url": "http://host.docker.internal:8100/api/tools/reply_call_done",
+    "payload": {
+      "question_id": "{{initial_context.question_id}}",
+      "workflow_run_id": "{{workflow_run_id}}",
+      "duration": "{{cost_info.call_duration_seconds}}"
+    }
+  },
+  "nodes": [
+    "Reply call rules (global)",
+    "Reply (start)",
+    "Emergency (end)",
+    "Goodbye (end)",
+    "Report to clinic (webhook)"
+  ]
+}
