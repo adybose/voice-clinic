@@ -841,15 +841,23 @@ async def test_session_18_replay():
     assert speaks(down) == ["ठीक है, देख लेते हैं।", "तो मैं देख सकता हूँ।", "थोड़ी सूजन है।"]
 
 
-async def test_doctor_speaking_the_patients_language_is_not_relayed():
+async def test_doctors_english_written_in_devanagari_is_shown_in_english_and_relayed():
+    """Turn 251: "Say aaaa" came back as "से आ।"."""
     state = TurnState("en-IN", "hi-IN")
     state.turns_seen = 1
     state.expected = PATIENT
-    down, _ = await _router_run(state, _hinted({"मुँह खोलिए।": (False, "Open your mouth.", "doctor")}),
-                                [T("मुँह खोलिए।", Language.HI_IN)])
+
+    def tr(text):
+        return Translation("Say ah.", False, "", "gemini", 500, "बोलो आ।", "doctor")
+    down, _ = await _router_run(state, tr, [T("से आ।", Language.HI_IN)])
     t = turns(down)[0]
-    assert (t["role"], t["role_source"], t["relayed"], t["translated_text"]) == ("doctor", "context", False, "Open your mouth.")
-    assert speaks(down) == [] and state.expected == PATIENT
+    assert (t["role"], t["role_source"], t["relayed"]) == ("doctor", "context", True)
+    assert (t["source_text"], t["corrected_text"], t["translated_text"]) == ("से आ।", "Say ah.", "बोलो आ।")
+    assert (t["source_lang"], t["target_lang"]) == ("en-IN", "hi-IN")
+    assert speaks(down) == ["बोलो आ।"]
+    delta = settings_frames(down)[0]
+    assert (delta.language, delta.voice) == (Language.HI_IN, "rahul")  # the doctor's voice, in Hindi
+    assert state.expected == PATIENT
 
 
 async def test_long_or_first_turns_are_not_relabelled():
@@ -984,3 +992,55 @@ async def test_clear_english_thank_you_stays_the_doctors():
 def test_prompt_translates_sentences_cut_mid_way():
     from clinic_api.interpreter.translate import system_prompt
     assert "translate the words that are there without completing them" in system_prompt("en-IN", "hi-IN")
+
+
+async def test_quick_follow_on_stays_with_the_same_speaker():
+    """Turns 258-259: "ठीक है डॉक्टर।" then "Thank you." before the translation was played."""
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    state.expected = PATIENT
+    tr = _hinted({"ठीक है डॉक्टर।": (False, "Okay doctor.", None), "Thank you.": (False, "Thank you.", None)})
+    down, _ = await _router_run(state, tr, [
+        T("ठीक है डॉक्टर।", Language.HI_IN), SleepFrame(sleep=0.05), VADUserStartedSpeakingFrame(), VADUserStoppedSpeakingFrame(),
+        T("Thank you.")], clock=_mono)
+    t = turns(down)
+    assert [(x["role"], x["relayed"]) for x in t] == [("patient", True), ("patient", False)]
+    assert t[1]["role_source"] == "follow_on"
+    assert speaks(down) == ["Okay doctor."]  # the doctor understood "Thank you" directly
+
+
+async def test_after_the_translation_played_the_language_rule_applies():
+    from pipecat.frames.frames import BotStartedSpeakingFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    state.expected = PATIENT
+    tr = _hinted({"ठीक है डॉक्टर।": (False, "Okay doctor.", None), "Thank you.": (False, "धन्यवाद।", None)})
+    down, _ = await _router_run(state, tr, [
+        T("ठीक है डॉक्टर।", Language.HI_IN), SleepFrame(sleep=0.05), BotStartedSpeakingFrame(),
+        SleepFrame(sleep=0.02), VADUserStartedSpeakingFrame(),
+        VADUserStoppedSpeakingFrame(), T("Thank you.")], clock=_mono)
+    assert [x["role"] for x in turns(down)] == ["patient", "doctor"]
+
+
+async def test_a_long_early_english_sentence_is_still_the_doctor():
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    state.expected = PATIENT
+    tr = _hinted({"ठीक है डॉक्टर।": (False, "Okay doctor.", None),
+                  "Take one tablet after dinner every night.": (False, "रोज़ रात खाने के बाद एक गोली लीजिए।", None)})
+    down, _ = await _router_run(state, tr, [
+        T("ठीक है डॉक्टर।", Language.HI_IN), SleepFrame(sleep=0.05), VADUserStartedSpeakingFrame(), VADUserStoppedSpeakingFrame(),
+        T("Take one tablet after dinner every night.")], clock=_mono)
+    assert [x["role"] for x in turns(down)] == ["patient", "doctor"]
+
+
+
+_t0 = [0.0]
+
+
+def _mono():
+    """A clock that moves 10 ms per reading, so 'before' and 'after' are distinct."""
+    _t0[0] += 0.01
+    return _t0[0]

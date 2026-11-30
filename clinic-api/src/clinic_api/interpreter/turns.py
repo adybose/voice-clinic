@@ -13,6 +13,7 @@ from clinic_api.ai.lang import ENGLISH, HINDI, INDIAN_LANGS, KANNADA, ODIA, dete
 from clinic_api.names import name_key, same_person
 
 DOCTOR, PATIENT = "doctor", "patient"
+FOLLOW_ON_WORDS = 3  # a quick follow-on this short stays with the previous speaker
 CONFIDENT = 0.75  # Sarvam language_probability at or above this counts as "spoke"
 # Said after the patient's name only by someone else (the doctor): "Aditya ji", "Mr. Aditya".
 HONORIFICS = {"ji", "jee", "babu", "sahab", "saheb", "mr", "mrs", "shri", "sri", "जी", "बाबू", "साहब", "श्री", "ଜୀ", "ବାବୁ"}
@@ -86,7 +87,8 @@ class TurnState:
     def lang_of(self, role: str) -> str:
         return self.doctor_lang if role == DOCTOR else self.patient_lang
 
-    def decide(self, transcript: str, stt_language: str | None, probability: float | None = None) -> TurnDecision:
+    def decide(self, transcript: str, stt_language: str | None, probability: float | None = None,
+               follow_on: str | None = None) -> TurnDecision:
         """Who spoke (FR-C5):
         1. the first utterance of a session is the doctor's (they are told to speak first);
         2. the patient's name with an honorific ("Aditya ji") is the doctor addressing them;
@@ -100,6 +102,10 @@ class TurnState:
             role, source = DOCTOR, "first_turn"
         elif self.addresses_patient(transcript):
             role, source = DOCTOR, "name"
+        elif follow_on in (DOCTOR, PATIENT) and len(transcript.split()) <= FOLLOW_ON_WORDS:
+            # Started before the previous turn's translation was played: the same person
+            # continuing ("ठीक है डॉक्टर।" … "Thank you."), whatever the language.
+            role, source = follow_on, "follow_on"
         elif detected and self.doctor_lang != self.patient_lang:
             if detected == self.doctor_lang:
                 role = DOCTOR
@@ -114,6 +120,8 @@ class TurnState:
         speaker_lang = self.lang_of(role)
         if role == PATIENT and detected in INDIAN_LANGS and detected != self.doctor_lang:
             speaker_lang = detected
+        elif role == PATIENT and detected == self.doctor_lang:
+            speaker_lang = detected  # the patient said it in the doctor's language (e.g. "Thank you")
         return TurnDecision(role, source, detected, speaker_lang, self.lang_of(other(role)), guessed, probability)
 
     def complete(self, decision: TurnDecision, unsure: bool) -> None:

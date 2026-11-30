@@ -259,6 +259,10 @@ class TurnRouter(FrameProcessor):
         self._held: tuple[str, str | None, float, float, Translation | None] | None = None
         self._flush_task = None
         self._continuing = False  # the speaker started talking again while words were held
+        # Follow-ons: (role, speech end) of the previous turn, and when audio / speech last started.
+        self._prev_turn: tuple[str, float] | None = None
+        self._bot_started_at: float | None = None
+        self._speech_started_at: float | None = None
         self._history: list[ContextTurn] = []
 
     async def _status(self, status: str) -> None:
@@ -270,6 +274,10 @@ class TurnRouter(FrameProcessor):
             await self.push_frame(frame, direction)
             await self._status(f"listening_{self.state.expected}")
             return
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_started_at = self._clock()
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            self._speech_started_at = self._clock()
         if isinstance(frame, VADUserStartedSpeakingFrame) and self._held is not None and self._flush_task is not None:
             # More speech while words are held ("…inflammation in your" … "throat and some redness"):
             # wait for its transcript instead of flushing the held part alone.
@@ -315,6 +323,7 @@ class TurnRouter(FrameProcessor):
                 # (an unclear held fragment is then skipped quietly, without a new translation).
                 await self._relay(held_text, held_lang, held_vad, unfinished=True, prior=prior)
         self._probability = _probability(frame)
+        self._turn_follow_on = self._follow_on_role()
         if is_unfinished(text):
             self._held = (text, language, vad_stop, self._clock(), None)
             self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
@@ -322,22 +331,44 @@ class TurnRouter(FrameProcessor):
             return
         await self._relay(text, language, vad_stop)
 
-    def _who_said_it(self, decision: TurnDecision, result: Translation, text: str) -> tuple[TurnDecision, bool]:
+    def _who_said_it(self, decision: TurnDecision, result: Translation, text: str) -> tuple[TurnDecision, Translation]:
         """The translator's view of who spoke, for short turns only, never over the first
-        turn or a name. Returns (decision, understood): understood = the words are in the
-        new listener's own language, so there is nothing to relay."""
+        turn, a name or a quick follow-on.
+        - Unclear turn: just relabelled (and skipped later).
+        - Clear words in the patient's script that the translator says are the doctor's
+          ("से आ" for "Say aa", "लेट्स सी"): the doctor's English written in Devanagari.
+          It becomes a doctor turn: shown as the translator's English (heard: से आ) and
+          spoken to the patient in their language.
+        Clear English is never moved to the patient: a polite "thank you" is no real clue."""
         hint = result.speaker
         if (hint not in ("doctor", "patient") or hint == decision.role
-                or decision.role_source in ("first_turn", "name") or word_count(text) > CONTEXT_MAX_WORDS):
-            return decision, False
+                or decision.role_source in ("first_turn", "name", "follow_on") or word_count(text) > CONTEXT_MAX_WORDS):
+            return decision, result
+        if result.unsure:
+            logger.info(f"relabelling unclear {text!r} {decision.role}->{hint} from the conversation")
+            return replace(decision, role=hint, role_source="context"), result
         words_lang = self._lang_of(text, decision.detected_lang)
-        # Only one way: the doctor saying something in the patient's language ("से आ", "मुँह खोलिए").
-        # Clear English is the doctor's; a polite "thank you" gives the translator no real clue.
-        understood = (not result.unsure and hint == "doctor" and words_lang == self.state.patient_lang)
-        if not (result.unsure or understood):
-            return decision, False
-        logger.info(f"relabelling {text!r} {decision.role}->{hint} from the conversation")
-        return replace(decision, role=hint, role_source="context"), understood
+        if hint == "doctor" and words_lang == self.state.patient_lang and self.state.doctor_lang != self.state.patient_lang:
+            english = result.text  # translated into the doctor's language: what the doctor said
+            spoken = result.corrected_source or text  # already in the patient's language
+            logger.info(f"doctor's words written in the patient's script: {text!r} -> {english!r}")
+            doctor = replace(decision, role="doctor", role_source="context", speaker_lang=self.state.doctor_lang,
+                             listener_lang=self.state.patient_lang)
+            return doctor, replace(result, text=spoken, corrected_source=english)
+        return decision, result
+
+    def _follow_on_role(self) -> str | None:
+        """The previous speaker, if this speech started after their turn ended but before
+        any translation audio was played (the listener hadn't heard anything to answer)."""
+        if self._prev_turn is None or self._speech_started_at is None:
+            return None
+        role, prev_end = self._prev_turn
+        if self._speech_started_at < prev_end:
+            return None
+        bot = self._bot_started_at
+        if bot is not None and prev_end <= bot <= self._speech_started_at:
+            return None
+        return role
 
     @staticmethod
     def _lang_of(text: str, language: str | None) -> str | None:
@@ -365,7 +396,8 @@ class TurnRouter(FrameProcessor):
     async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False,
                      prior: Translation | None = None, may_wait: bool = True) -> None:
         stt_ms = int((self._clock() - vad_stop) * 1000)
-        decision = self.state.decide(text, language, getattr(self, "_probability", None))
+        decision = self.state.decide(text, language, getattr(self, "_probability", None),
+                                     getattr(self, "_turn_follow_on", None))
         if prior is not None:
             result = prior
         else:
@@ -374,7 +406,10 @@ class TurnRouter(FrameProcessor):
                 text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
                 self._genders.get(decision.role),
             )
-        decision, understood = self._who_said_it(decision, result, text)
+        decision, result = self._who_said_it(decision, result, text)
+        # The patient said it in the doctor's language ("Thank you"): the doctor understood it.
+        understood = (not result.unsure and decision.role == "patient" and self.state.doctor_lang != self.state.patient_lang
+                      and self._lang_of(text, decision.detected_lang) == self.state.doctor_lang)
         low = decision.language_probability is not None and decision.language_probability < LOW_RECOGNITION
         skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS or decision.role_source == "context"
                                      or low)
@@ -391,6 +426,7 @@ class TurnRouter(FrameProcessor):
         else:
             self.state.complete(decision, result.unsure)
 
+        self._prev_turn = (decision.role, vad_stop)
         speaker_voice = self._voices.get(decision.role)
         turn_id = self._save(TurnRecord(decision, text, result, stt_ms, skipped=skipped))
         await self.push_frame(RTVIServerMessageFrame(data={

@@ -467,3 +467,8 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **Partial sentences are translated as far as they go**, without completing them. "Cut off" is only for words too few to carry meaning. The no-added-words guard and the ≤2-word fragment skip remain.
 - **"Understood, don't relay" is one-way:** it applies only to the doctor speaking the patient's language. Clear English is never moved to the patient by the translator's hint ("Alright, thank you." had been).
 
+### Interpreter: the doctor's English in Devanagari; quick follow-ons (30 Nov 2026, 21:2x visit)
+- **The doctor's English written in the patient's script** ("Say aaaa" → "से आ।", "लेट्स सी"): when the translator says a short, clear turn in the patient's script is the doctor's, it becomes a normal doctor turn. It is shown as the translator's English ("Say ah.", heard: से आ।) and spoken to the patient in their language: the translator's corrected text, else what was heard. This replaces "already understood, not relayed", which wrongly assumed the patient understood English.
+- **The patient's words in the doctor's language** (a patient's "Thank you") are shown on the patient side and not relayed; the doctor understood them.
+- **Quick follow-on = same speaker:** a turn of ≤3 words whose speech started after the previous turn ended but before any translation audio played is the previous speaker continuing (`role_source="follow_on"`), whatever its language. Timestamps come from `VADUserStartedSpeakingFrame` and `BotStartedSpeakingFrame`, because the next speech often starts while the previous turn is still being translated. Session example: "ठीक है डॉक्टर।" … "Thank you."
+
