@@ -10,6 +10,7 @@ from pipecat.frames.frames import (
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
+from pipecat.tests.utils import SleepFrame
 from pipecat.tests.utils import run_test
 from pipecat.transcriptions.language import Language
 from sqlmodel import Session, select
@@ -246,8 +247,8 @@ async def test_unsure_longer_turn_asks_the_same_speaker_to_repeat():
     state = TurnState("en-IN", "hi-IN")
     state.turns_seen = 1  # mid-conversation
     down, _ = await _router_run(state, Translation("", True, "unclear", "gemini", 700),
-                                [T("मुझे वो वाली चीज़ चाहिए थी।", Language.HI_IN)])
-    assert speaks(down) == ["माफ़ कीजिए, कृपया फिर से बोलिए।"]
+                                [T("मुझे वो वाली चीज़ चाहिए थी।", Language.HI_IN), SleepFrame(sleep=0.15)])
+    assert speaks(down) == ["माफ़ कीजिए, कृपया फिर से बोलिए।"]  # after waiting, in the patient's Hindi
     delta = settings_frames(down)[0]
     assert (delta.language, delta.voice) == (Language.HI_IN, "priya")
     turn = turns(down)[0]
@@ -684,7 +685,7 @@ async def test_router_reads_probability_and_repeats_bengali_in_hindi():
     unsure = Translation("", True, "unclear", "gemini", 500)
     f = T("ধন্যবাদ ডক্টর আরো কিছু বলবেন।", Language.HI_IN)
     f.result = {"language_probability": 0.62}
-    down, saved = await _router_run(state, unsure, [f])
+    down, saved = await _router_run(state, unsure, [f, SleepFrame(sleep=0.15)])
     call = [x for x in saved if isinstance(x, tuple)][0]
     assert (call[2], call[3]) == ("bn-IN", "en-IN")  # translated from what was written
     t = turns(down)[0]
@@ -703,3 +704,77 @@ async def test_sessions_11_and_12_replay():
     got = [(t["role"], t["source_lang"], t["lang_guessed"]) for t in turns(down)]
     assert got == [("doctor", "en-IN", False), ("doctor", "en-IN", False), ("patient", "hi-IN", False),
                    ("patient", "bn-IN", True), ("patient", "od-IN", False)]
+
+
+@pytest.mark.parametrize("text", ["Ummmmm.", "mmmm", "Aaaaaa", "Hmmmm…", "आआआ", "उम्म्म", "हम्म।", "Uhh, umm."])
+def test_stretched_sounds_are_fillers(text):
+    from clinic_api.interpreter.processors import is_filler
+    assert is_filler(text)
+
+
+@pytest.mark.parametrize("text", ["Yes.", "हाँ।", "ना", "ହଁ", "Ah, my throat hurts.", "OK.", "Mom."])
+def test_real_words_are_not_fillers(text):
+    from clinic_api.interpreter.processors import is_filler
+    assert not is_filler(text)
+
+
+def test_fillers_are_stripped_at_the_edges_only():
+    from clinic_api.interpreter.processors import strip_fillers
+    assert strip_fillers("Hmm, it seems like you have.") == "it seems like you have."
+    assert strip_fillers("Ummm so take this, hmm.") == "so take this."
+    assert strip_fillers("A tablet twice a day.") == "A tablet twice a day."
+    assert strip_fillers("Stick your tongue out, say ah.") == "Stick your tongue out, say ah."
+    assert strip_fillers("आ गया।") == "आ गया।"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("It seems like you have.", True), ("I'll just.", True), ("No, no, nothing to worry about. I'll just.", True),
+    ("Thank you.", False), ("Some throat infection.", False), ("Yes, you can.", False),
+])
+def test_paused_sentences_are_unfinished(text, expected):
+    from clinic_api.interpreter.processors import is_unfinished
+    assert is_unfinished(text) is expected
+
+
+async def test_session_16_replay_no_repeat_requests():
+    """'Hmm, it seems like you have.' + 'Some throat infection.' and 'I'll just.' + 'Just give…'."""
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+
+    def tr(text):
+        return Translation("", True, "incomplete", "gemini", 600) if text.endswith(("have.", "just.")) else ok("ठीक।")
+    down, saved = await _router_run(state, tr, [
+        T("Stick your tongue out, say ah."), T("Aaaaa."),
+        T("Hmm, it seems like you have."), T("Some throat infection."),
+        T("No, no, nothing to worry about. I'll just."), T("Just give you few medicines."),
+        SleepFrame(sleep=0.15)], hold_secs=1)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == [
+        "Stick your tongue out, say ah.", "it seems like you have. Some throat infection.",
+        "No, no, nothing to worry about. I'll just. Just give you few medicines."]
+    assert not any("repeat" in t.lower() for t in speaks(down))
+
+
+async def test_unclear_turn_then_other_speaker_is_skipped_quietly_without_a_second_translation():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+
+    def tr(text):
+        return Translation("", True, "unclear", "gemini", 600) if text.startswith("Take the blue") else ok("Okay.")
+    down, saved = await _router_run(state, tr, [
+        T("Take the blue one in the evening please."), T("ठीक है डॉक्टर।", Language.HI_IN),
+        SleepFrame(sleep=0.15)], hold_secs=1)
+    calls = [x[1] for x in saved if isinstance(x, tuple)]
+    assert calls == ["Take the blue one in the evening please.", "ठीक है डॉक्टर।"]
+    t = turns(down)
+    assert (t[0]["role"], t[0]["skipped"]) == ("doctor", True) and t[1]["role"] == "patient"
+    assert speaks(down) == ["Okay."]
+
+
+async def test_unclear_doctor_turn_asks_in_english_after_waiting():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    down, saved = await _router_run(state, Translation("", True, "unclear", "gemini", 600),
+                                    [T("Take the blue one in the evening please."), SleepFrame(sleep=0.15)])
+    assert len([x for x in saved if isinstance(x, tuple)]) == 1  # not translated twice
+    assert [d.language for d in settings_frames(down)] == [Language.EN_IN]
+    assert len(speaks(down)) == 1 and turns(down)[0]["skipped"] is False

@@ -7,6 +7,7 @@ TurnClock  -- times the first translated audio of each turn.
 """
 
 import asyncio
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -108,24 +109,62 @@ CONNECTORS = {
     # English
     "and", "or", "but", "so", "because", "for", "to", "with", "of", "the", "a", "an", "your", "my", "this",
     "that", "then", "if", "when", "also",
+    # Words a sentence can't end on: a pause cut it ("...it seems like you have.", "I'll just.").
+    # "you" is deliberately absent ("Thank you.").
+    "i'll", "we'll", "you'll", "i'm", "just", "like", "some", "any", "very", "more", "than", "from", "in",
+    "on", "at", "by", "into", "about", "after", "before",
     # Hindi
     "और", "या", "लेकिन", "तो", "कि", "क्योंकि", "के", "की", "का", "में", "से", "को", "भी", "फिर",
+    "मैं", "कुछ", "बहुत", "जैसे", "वाला", "वाली",
     # Odia
-    "ଆଉ", "କିମ୍ବା", "କିନ୍ତୁ", "ତେବେ", "ଯେ",
+    "ଆଉ", "କିମ୍ବା", "କିନ୍ତୁ", "ତେବେ", "ଯେ", "ମୁଁ", "କିଛି", "ବହୁତ",
 }
 
 
-# Pure hesitation sounds: never a turn. Short real answers (yes, ok, हाँ, नहीं, ହଁ) are not here.
+# Pure hesitation sounds, after stretched letters are collapsed ("ummmmm" -> "um",
+# "aaaaa" -> "a"). Never a turn. Short real answers (yes, ok, हाँ, ना, ହଁ) are not here.
 FILLERS = {
-    "hmm", "hm", "hmmm", "mm", "mmm", "umm", "um", "uh", "uhh", "ah", "er", "erm",
-    "हम्म", "हम", "हूँ", "हूं", "अं", "उम्म", "उं", "ଅଁ", "ହୁଁ", "ହମ୍",
+    "hm", "m", "mhm", "um", "uhm", "uh", "a", "ah", "er", "erm", "eh", "oh", "huh",
+    "हम्म", "हम्", "हम", "हूँ", "हूं", "अं", "अ", "आ", "उम्म", "उम्", "उं", "म्म", "म्",
+    "ଅଁ", "ହୁଁ", "ହମ୍", "ଆ",
 }
+# Helpers that end a short answer ("You can.", "Yes, I have.") but leave a longer sentence hanging.
+AUXILIARIES = {"have", "has", "had", "is", "are", "was", "were", "will", "would", "can", "could", "should", "must"}
+AUX_MIN_WORDS = 4
+
+# Not stripped from the start or end of a longer sentence: real words there ("A tablet…", "आ गया").
+KEEP_AT_EDGE = {"a", "अ", "आ", "ଆ"}
+_PUNCT = ".,!?।॥…-\"'—:;"
+
+
+def _norm_sound(word: str) -> str:
+    w = word.strip(_PUNCT).lower()
+    w = re.sub(r"(.)\1+", r"\1", w)  # aaaaa -> a, hmmmm -> hm
+    return re.sub(r"(..)\1+", r"\1", w)  # उम्म्म्म -> उम्, म्म्म -> म्
+
+
+def _is_sound(word: str) -> bool:
+    w = _norm_sound(word)
+    return w in FILLERS or (w + w[-1:]) in FILLERS
 
 
 def is_filler(text: str) -> bool:
-    words = [w.strip(".,!?।॥…-\"'").lower() for w in text.split()]
-    words = [w for w in words if w]
-    return bool(words) and all(w in FILLERS for w in words)
+    words = [w for w in text.split() if w.strip(_PUNCT)]
+    return bool(words) and all(_is_sound(w) for w in words)
+
+
+def strip_fillers(text: str) -> str:
+    """'Hmm, it seems like you have.' -> 'it seems like you have.' (edges only)."""
+    words = text.split()
+    while len(words) > 1 and _is_sound(words[0]) and _norm_sound(words[0]) not in KEEP_AT_EDGE:
+        words.pop(0)
+    # At the end only when set off by a comma ("…take this, hmm."), so "say ah." keeps its "ah".
+    while (len(words) > 1 and words[-2].endswith(",") and _is_sound(words[-1])
+           and _norm_sound(words[-1]) not in KEEP_AT_EDGE):
+        end = words.pop()[-1:]
+        if end in SENTENCE_END and words and not words[-1].endswith(SENTENCE_END):
+            words[-1] = words[-1].rstrip(",;:") + end
+    return " ".join(words)
 
 
 def _probability(frame) -> float | None:
@@ -156,7 +195,10 @@ def is_unfinished(text: str) -> bool:
     if stripped.endswith(("?", "!")):
         return False  # "…help you with?" is a whole question
     words = stripped.rstrip(".?!।॥ ").split()
-    return bool(words) and words[-1].strip(",;:\"'").lower() in CONNECTORS
+    if not words:
+        return False
+    last = words[-1].strip(",;:\"'").lower()
+    return last in CONNECTORS or (last in AUXILIARIES and len(words) >= AUX_MIN_WORDS)
 
 
 class TurnRouter(FrameProcessor):
@@ -182,7 +224,8 @@ class TurnRouter(FrameProcessor):
         self._genders = genders or {}
         self._hold_secs = hold_secs
         self._vad_stop: float | None = None
-        self._held: tuple[str, str | None, float, float] | None = None  # text, language, vad_stop, held_at
+        # text, language, vad_stop, held_at, prior unsure translation (None for a cut-off sentence)
+        self._held: tuple[str, str | None, float, float, Translation | None] | None = None
         self._flush_task = None
         self._history: list[ContextTurn] = []
 
@@ -213,9 +256,10 @@ class TurnRouter(FrameProcessor):
         if not has_letters(text) or is_filler(text):
             logger.debug(f"dropping noise or filler: {text!r}")
             return
+        text = strip_fillers(text)
         language = frame.language.value if isinstance(frame.language, Language) else frame.language
         if self._held is not None:
-            held_text, held_lang, held_vad, held_at = self._held
+            held_text, held_lang, held_vad, held_at, prior = self._held
             self._cancel_flush()
             self._held = None
             same_speaker = self._lang_of(held_text, held_lang) == self._lang_of(text, language)
@@ -223,11 +267,12 @@ class TurnRouter(FrameProcessor):
                 text = f"{held_text} {text}"
                 language = language or held_lang
             else:
-                # Another language means another speaker: relay the held words on their own first.
-                await self._relay(held_text, held_lang, held_vad, unfinished=True)
+                # Another language means another speaker: the held words go on their own
+                # (an unclear held fragment is then skipped quietly, without a new translation).
+                await self._relay(held_text, held_lang, held_vad, unfinished=True, prior=prior)
         self._probability = _probability(frame)
         if is_unfinished(text):
-            self._held = (text, language, vad_stop, self._clock())
+            self._held = (text, language, vad_stop, self._clock(), None)
             self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
             logger.debug(f"holding unfinished sentence {text!r}")
             return
@@ -247,18 +292,31 @@ class TurnRouter(FrameProcessor):
         held, self._held = self._held, None
         self._flush_task = None
         if held is not None:
-            text, language, vad_stop, _ = held
-            await self._relay(text, language, vad_stop, unfinished=True)
+            text, language, vad_stop, _, prior = held
+            # An unclear turn nobody continued: now ask to repeat (prior result, no new translation).
+            await self._relay(text, language, vad_stop, unfinished=prior is None, prior=prior, may_wait=False)
 
-    async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False) -> None:
+    async def _relay(self, text: str, language: str | None, vad_stop: float, unfinished: bool = False,
+                     prior: Translation | None = None, may_wait: bool = True) -> None:
         stt_ms = int((self._clock() - vad_stop) * 1000)
         decision = self.state.decide(text, language, getattr(self, "_probability", None))
-        await self._status("translating")
-        result: Translation = await self._translate(
-            text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
-            self._genders.get(decision.role),
-        )
+        if prior is not None:
+            result = prior
+        else:
+            await self._status("translating")
+            result = await self._translate(
+                text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history),
+                self._genders.get(decision.role),
+            )
         skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS)
+        if result.unsure and not skipped and may_wait:
+            # The speaker may only have paused: wait for more before interrupting with "please repeat".
+            self.state.turns_seen -= 1  # decided again when relayed
+            self._held = (text, language, vad_stop, self._clock(), result)
+            self._flush_task = self.create_task(self._flush_later(), name="flush_unclear_turn")
+            logger.debug(f"unclear, waiting for more: {text!r}")
+            await self._status(f"listening_{decision.role}")
+            return
         if skipped:
             result.reason = result.reason or "too short to translate"
         else:
