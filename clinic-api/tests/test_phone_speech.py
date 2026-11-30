@@ -38,6 +38,6 @@ def test_date_phrases():
 
 
 def test_booking_sms():
-    text = booking_sms(lang="od-IN", hospital="ସିଟି ହସ୍ପିଟାଲ", token=4, doctor_local="ଅନନ୍ୟା ରାଓ",
+    text = booking_sms(lang="od-IN", hospital="ସିଟି ହସ୍ପିଟାଲ", patient_name="ରୁବି", token=4, doctor_local="ଅନନ୍ୟା ରାଓ",
                        start_local=datetime(2026, 12, 1, 10, 45, tzinfo=IST))
-    assert text == "ସିଟି ହସ୍ପିଟାଲ: ଆପଣଙ୍କ ଟୋକନ ନମ୍ବର 4। ଡାକ୍ତର ଅନନ୍ୟା ରାଓ, 1 ଡିସେମ୍ବର, ସକାଳ 10:45। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
+    assert text == "ସିଟି ହସ୍ପିଟାଲ: ରୁବି ଜୀ, ଟୋକନ ନମ୍ବର 4। ଡାକ୍ତର ଅନନ୍ୟା ରାଓ, 1 ଡିସେମ୍ବର, ସକାଳ 10:45। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"

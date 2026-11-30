@@ -109,11 +109,10 @@ def test_updated_at_changes_on_update(session):
     assert p.updated_at >= before
 
 
-def test_patient_phone_unique(session):
-    _add(session, Patient(phone="+919800000003"))
-    session.add(Patient(phone="+919800000003"))
-    with pytest.raises(IntegrityError):
-        session.commit()
+def test_one_phone_can_hold_a_household(session):
+    _add(session, Patient(phone="+919800000003", name="Aditya", name_key="dt"))
+    _add(session, Patient(phone="+919800000003", name="Ruby", name_key="rb"))
+    assert len(session.exec(select(Patient).where(Patient.phone == "+919800000003")).all()) == 2
 
 
 def test_foreign_keys_enforced(session):

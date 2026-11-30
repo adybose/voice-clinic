@@ -77,8 +77,11 @@ class DepartmentRow(Timestamped, table=True):
 class Patient(Timestamped, table=True):
     __tablename__ = "patients"
     id: int | None = Field(default=None, primary_key=True)
-    phone: str = Field(unique=True, index=True)
+    # One phone can hold a household (a family sharing a phone); a person is
+    # phone + name_key (see names.py).
+    phone: str = Field(index=True)
     name: str | None = None
+    name_key: str = Field(default="", index=True)
     age: int | None = None
     language: str = "hi-IN"
 

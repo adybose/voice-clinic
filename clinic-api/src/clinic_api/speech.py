@@ -60,24 +60,39 @@ def doctor_phrase(name_local: str, lang: str) -> str:
     return f"{DOCTOR_TITLE[speech_lang(lang)]} {name_local}"
 
 
-def booking_say(*, lang: str, token: int, doctor_local: str, start_local: datetime, today: date, already: bool = False) -> str:
+def who(name: str | None, lang: str) -> str:
+    """Respectful form of the patient's name: 'रूबी जी' / 'ରୁବି ଜୀ'."""
+    name = (name or "").strip()
+    if speech_lang(lang) == ODIA:
+        return f"{name} ଜୀ" if name else "ଆପଣ"
+    return f"{name} जी" if name else "आप"
+
+
+def booking_say(
+    *, lang: str, patient_name: str | None, token: int, doctor_local: str, start_local: datetime, today: date,
+    already: bool = False,
+) -> str:
     lang = speech_lang(lang)
     doc = doctor_phrase(doctor_local, lang)
     when = f"{date_phrase(start_local.date(), today, lang)}, {time_phrase(start_local, lang)}"
+    person = who(patient_name, lang)
     if lang == ODIA:
-        head = "ଆପଣଙ୍କ ନାମ ଆଗରୁ ଲେଖା ହୋଇଛି।" if already else "ଆପଣଙ୍କ ନାମ ଲେଖା ହୋଇଗଲା।"
-        return f"{head} {doc}ଙ୍କୁ {when} ରେ ଦେଖାଇବେ। ଆପଣଙ୍କ ଟୋକନ ନମ୍ବର {token}। ସମୟର ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
-    head = "आपका नंबर पहले से लगा हुआ है।" if already else "आपका नंबर लग गया है।"
-    return f"{head} {doc} से {when} मिलना है। आपका टोकन नंबर {token} है। समय से पंद्रह मिनट पहले आ जाइए।"
+        head = f"{person}ଙ୍କ ନାମ ଆଗରୁ ଲେଖା ହୋଇଛି।" if already else f"{person}ଙ୍କ ପାଇଁ ନାମ ଲେଖା ହୋଇଗଲା।"
+        return f"{head} {doc}ଙ୍କୁ {when} ରେ ଦେଖାଇବେ। ଟୋକନ ନମ୍ବର {token}। ସମୟର ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
+    head = f"{person} का नंबर पहले से लगा हुआ है।" if already else f"{person} का नंबर लग गया है।"
+    return f"{head} {doc} से {when} मिलना है। टोकन नंबर {token} है। समय से पंद्रह मिनट पहले आ जाइए।"
 
 
-def upcoming_say(*, lang: str, token: int, doctor_local: str, start_local: datetime, today: date) -> str:
+def upcoming_say(
+    *, lang: str, patient_name: str | None, token: int, doctor_local: str, start_local: datetime, today: date
+) -> str:
     lang = speech_lang(lang)
     doc = doctor_phrase(doctor_local, lang)
     when = f"{date_phrase(start_local.date(), today, lang)}, {time_phrase(start_local, lang)}"
+    person = who(patient_name, lang)
     if lang == ODIA:
-        return f"{when} ରେ {doc}ଙ୍କ ପାଖରେ ଆପଣଙ୍କ ନାମ ଲେଖା ଅଛି, ଟୋକନ ନମ୍ବର {token}।"
-    return f"{when} {doc} के पास आपका नंबर लगा हुआ है, टोकन नंबर {token}।"
+        return f"{person}: {when} ରେ {doc}ଙ୍କ ପାଖରେ ନାମ ଲେଖା ଅଛି, ଟୋକନ ନମ୍ବର {token}।"
+    return f"{person}: {when} {doc} के पास नंबर लगा है, टोकन नंबर {token}।"
 
 
 EMERGENCY_SAY = {
@@ -108,12 +123,15 @@ def local_dt(utc: datetime, tz: str) -> datetime:
     return utc.astimezone(ZoneInfo(tz))
 
 
-def booking_sms(*, lang: str, hospital: str, token: int, doctor_local: str, start_local: datetime) -> str:
+def booking_sms(
+    *, lang: str, hospital: str, patient_name: str | None, token: int, doctor_local: str, start_local: datetime
+) -> str:
     lang = speech_lang(lang)
     day = f"{start_local.day} {MONTHS[lang][start_local.month - 1]}"
     hhmm = f"{start_local.hour % 12 or 12}:{start_local.minute:02d}"
     pod = part_of_day(start_local.hour, lang)
     doc = doctor_phrase(doctor_local, lang)
+    person = who(patient_name, lang)
     if lang == ODIA:
-        return f"{hospital}: ଆପଣଙ୍କ ଟୋକନ ନମ୍ବର {token}। {doc}, {day}, {pod} {hhmm}। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
-    return f"{hospital}: आपका टोकन नंबर {token}। {doc}, {day}, {pod} {hhmm}। पंद्रह मिनट पहले आइए।"
+        return f"{hospital}: {person}, ଟୋକନ ନମ୍ବର {token}। {doc}, {day}, {pod} {hhmm}। ପନ୍ଦର ମିନିଟ ଆଗରୁ ଆସିବେ।"
+    return f"{hospital}: {person}, टोकन नंबर {token}। {doc}, {day}, {pod} {hhmm}। पंद्रह मिनट पहले आइए।"

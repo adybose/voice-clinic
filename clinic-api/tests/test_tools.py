@@ -114,6 +114,7 @@ def test_normal_booking(api, engine, ai):
     assert out["doctor"] == "Dr. Ananya Rao"
     assert (out["date"], out["time"], out["token"]) == ("2026-11-30", "09:00", 1)
     assert detect_script(out["say"]) == "hi-IN"
+    assert out["say"].startswith("रमेश जी का नंबर लग गया है।") and out["patient_name"] == "रमेश"
     assert "अनन्या राव" in out["say"] and "सुबह 9 बजे" in out["say"] and "आज" in out["say"]
 
     with Session(engine) as s:
@@ -129,7 +130,7 @@ def test_normal_booking(api, engine, ai):
     sms = events(engine, "sms")
     assert len(sms) == 1 and sms[0]["status"] == "sent" and sms[0]["to"] == PHONE
     assert sms[0]["sid"].startswith("SM") and ai["sms"].sent == [(PHONE, sms[0]["text"])]
-    assert "टोकन नंबर 1" in sms[0]["text"] and "9:00" in sms[0]["text"]
+    assert "रमेश जी, टोकन नंबर 1" in sms[0]["text"] and "9:00" in sms[0]["text"]
     tools = events(engine, "tool")
     assert tools[-1]["tool"] == "book_appointment" and "latency_ms" in tools[-1]
 
@@ -171,11 +172,11 @@ def test_repeat_caller_not_double_booked(api, engine):
     again = book(api, name="रमेश कुमार", age=35)
     assert again["booked"] is True and again["already_booked"] is True
     assert again["appointment_id"] == first["appointment_id"]
-    assert "पहले से" in again["say"]
+    assert again["say"].startswith("रमेश कुमार जी का नंबर पहले से लगा हुआ है।")  # as just spoken
     with Session(engine) as s:
         assert len(s.exec(select(Appointment)).all()) == 1
         p = s.exec(select(Patient)).one()
-        assert (p.name, p.age) == ("रमेश कुमार", 35)
+        assert (p.name, p.age) == ("रमेश", 35)  # same person: never renamed, age updated
 
 
 def test_repeat_caller_with_a_different_problem_gets_a_new_visit(api, engine, ai):
@@ -289,7 +290,9 @@ def test_lookup_patient(api):
     assert api.post("/api/tools/lookup_patient", json={"phone": PHONE}).json()["found"] is False
     book(api)
     out = api.post("/api/tools/lookup_patient", json={"phone": PHONE}).json()
-    assert out["found"] is True and out["upcoming"]["token"] == 1 and out["caller_status"] == "known"
+    assert out["found"] is True and out["caller_status"] == "known"
+    assert out["upcoming"][0]["token"] == 1 and out["upcoming"][0]["patient"] == "रमेश"
+    assert out["household"] == [{"name": "रमेश", "age": 34, "language": "hi-IN"}]
 
 
 # --- post-visit tools --------------------------------------------------------
@@ -353,3 +356,84 @@ def test_already_booked_sends_no_second_sms(api, engine, ai):
     book(api)
     book(api)
     assert len(events(engine, "sms")) == 1 and len(ai["sms"].sent) == 1
+
+
+# --- households: one phone, several patients ---------------------------------
+
+def dept(name, en="x"):
+    return lambda p: {"is_emergency": False, "reason": "", "department": name, "complaint_en": en}
+
+
+def test_family_on_one_phone(api, engine, ai):
+    """The user's scenario: self (ENT), child, mother, mother's throat, self again."""
+    ai["gemini"].data = dept("ENT")
+    me = book(api, complaint="मुझे गले में दर्द है।", name="Aditya", age=35)
+    ai["gemini"].data = gm
+    child = book(api, complaint="मेरे बच्चे को पेट में दर्द है", name="रोहन", age=5)
+    mother = book(api, complaint="माँ के पेट में दर्द है", name="रूबी", age=60)
+    ai["gemini"].data = dept("ENT")
+    mother_throat = book(api, complaint="माँ के गले में दर्द है", name="रूबी", age=None)
+    me_again = book(api, complaint="गले में दर्द हो रहा है।", name="आदित्य", age=None)
+
+    assert child["department"] == "Paediatrics" and child["patient_name"] == "रोहन"
+    assert mother["department"] == "General Medicine" and mother["patient_name"] == "रूबी"
+    # Mother's ENT visit is her own, not the caller's ENT booking.
+    assert mother_throat["already_booked"] is False and mother_throat["appointment_id"] != me["appointment_id"]
+    assert (mother_throat["doctor"], mother_throat["time"]) == (me["doctor"], "09:15")
+    assert mother_throat["token"] == 2
+    # The caller again, name now in Devanagari: their own ENT visit is reused.
+    assert me_again["already_booked"] is True and me_again["appointment_id"] == me["appointment_id"]
+    assert me_again["say"].startswith("आदित्य जी का नंबर पहले से लगा हुआ है।")
+    assert mother_throat["say"].startswith("रूबी जी का नंबर लग गया है।")
+
+    with Session(engine) as s:
+        people = {p.name: p for p in s.exec(select(Patient)).all()}
+        assert set(people) == {"Aditya", "रोहन", "रूबी"}
+        assert people["रूबी"].age == 60 and people["Aditya"].age == 35
+        owners = {a.id: a.patient_id for a in s.exec(select(Appointment)).all()}
+        assert owners[child["appointment_id"]] == people["रोहन"].id
+        assert owners[mother["appointment_id"]] == owners[mother_throat["appointment_id"]] == people["रूबी"].id
+        assert owners[me["appointment_id"]] == people["Aditya"].id
+        assert len(owners) == 4
+
+
+def test_name_is_required(api):
+    r = api.post("/api/tools/book_appointment", json={"phone": PHONE, "complaint": STOMACH, "name": "  "})
+    assert r.status_code == 422
+    r = api.post("/api/tools/book_appointment", json={"phone": PHONE, "complaint": STOMACH})
+    assert r.status_code == 422
+
+
+def test_pre_call_household_never_guesses_a_name(api):
+    book(api, name="Aditya", age=35)
+    ctx = precall(api, PHONE)
+    assert (ctx["patient_name"], ctx["patient_age"]) == ("Aditya", "35")
+    book(api, name="Ruby", age=60, complaint="घुटने में दर्द")
+    ctx = precall(api, PHONE)
+    assert ctx["patient_name"] == "" and ctx["patient_age"] == ""
+    assert ctx["household"] == "Aditya (35), Ruby (60)"
+    assert "Aditya जी:" in ctx["upcoming_say"] and "Ruby जी:" in ctx["upcoming_say"]
+
+
+def test_get_prescription_for_a_named_family_member(api, engine):
+    me = book(api, name="Aditya", age=35)
+    mum = book(api, name="Ruby", age=60, complaint="घुटने में दर्द")
+    with Session(engine) as s:
+        s.add(Prescription(appointment_id=mum["appointment_id"], items=[], patient_lang_text="रूबी की दवा।", finalised_at=NOW))
+        s.commit()
+    assert api.post("/api/tools/get_prescription", json={"phone": PHONE, "name": "Aditya"}).json()["found"] is False
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE, "name": "रूबी"}).json()
+    assert r["found"] is True and r["patient_name"] == "Ruby" and r["say"].endswith("रूबी की दवा।")
+    r = api.post("/api/tools/get_prescription", json={"phone": PHONE}).json()
+    assert r["found"] is True and r["appointment_id"] == mum["appointment_id"]
+    assert me["appointment_id"] != mum["appointment_id"]
+
+
+def test_ask_doctor_for_a_named_family_member(api, engine):
+    book(api, name="Aditya", age=35)
+    mum = book(api, name="Ruby", age=60, complaint="घुटने में दर्द")
+    api.post("/api/tools/ask_doctor", json={"phone": PHONE, "name": "रूबी", "question": "दवा कब लें?"})
+    with Session(engine) as s:
+        q = s.exec(select(DoctorQuestion)).one()
+        assert q.appointment_id == mum["appointment_id"]
+        assert s.get(Patient, q.patient_id).name == "Ruby"

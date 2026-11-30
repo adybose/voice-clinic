@@ -49,6 +49,7 @@ def booking_sms_text(settings: Settings, patient: Patient, appt: Appointment, do
     return booking_sms(
         lang=lang,
         hospital=settings.hospital_name_for(lang),
+        patient_name=patient.name,
         token=appt.token,
         doctor_local=doctor.name_od if lang == "od-IN" else doctor.name_hi,
         start_local=local_dt(slot.start_at, settings.demo_timezone),

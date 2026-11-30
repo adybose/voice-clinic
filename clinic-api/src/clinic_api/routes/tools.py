@@ -19,7 +19,7 @@ from clinic_api.config import Settings, get_settings
 from clinic_api.db import get_session
 from clinic_api.deps import get_gemini, get_now, get_sarvam, get_sms_sender
 from clinic_api.events import log_event
-from clinic_api.models import Appointment, DoctorQuestion, EventKind
+from clinic_api.models import Appointment, DoctorQuestion, EventKind, Patient
 from clinic_api.notify.sms import SmsSender, deliver_sms, queue_booking_sms
 from clinic_api.phone import normalise_phone
 
@@ -65,11 +65,19 @@ class RedFlagRequest(ToolRequest):
 class BookRequest(ToolRequest):
     phone: str
     complaint: str
+    # The patient: the person who is unwell, who may not be the caller.
+    name: str
     language: str | None = None
-    name: str | None = None
     age: int | None = None
     since_when: str | None = None
     current_medicines: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("the patient's name is required")
+        return v.strip()
 
     @field_validator("age", mode="before")
     @classmethod
@@ -80,44 +88,70 @@ class BookRequest(ToolRequest):
         return int(m.group()) if m else None
 
 
+class PrescriptionRequest(ToolRequest):
+    phone: str
+    name: str | None = None
+
+
 class AskRequest(ToolRequest):
     phone: str
     question: str
     language: str | None = None
+    name: str | None = None
 
 
-def _upcoming_say(up: booking.Upcoming, lang: str, settings: Settings, now: datetime) -> str:
-    start = speech.local_dt(up.slot.start_at, settings.demo_timezone)
-    return speech.upcoming_say(
-        lang=lang,
-        token=up.appointment.token,
-        doctor_local=up.doctor.name_od if lang == "od-IN" else up.doctor.name_hi,
-        start_local=start,
-        today=speech.local_dt(now, settings.demo_timezone).date(),
+def _doctor_local(doctor, lang: str) -> str:
+    return doctor.name_od if lang == "od-IN" else doctor.name_hi
+
+
+def _upcoming_lines(found: booking.Household, lang: str, settings: Settings, now: datetime) -> str:
+    today = speech.local_dt(now, settings.demo_timezone).date()
+    lines = []
+    for up in found.upcoming:
+        patient = found.by_id(up.appointment.patient_id)
+        lines.append(
+            speech.upcoming_say(
+                lang=lang,
+                patient_name=patient.name if patient else None,
+                token=up.appointment.token,
+                doctor_local=_doctor_local(up.doctor, lang),
+                start_local=speech.local_dt(up.slot.start_at, settings.demo_timezone),
+                today=today,
+            )
+        )
+    return " ".join(lines)
+
+
+def _household_text(found: booking.Household) -> str:
+    """'आदित्य (35), Rohan (5), Ruby (60)' for the agent's prompt."""
+    return ", ".join(
+        f"{p.name or '?'} ({p.age})" if p.age is not None else (p.name or "?") for p in found.patients
     )
 
 
-def _lookup_payload(found: booking.Lookup, settings: Settings, now: datetime) -> dict:
-    p = found.patient
-    lang = speech.speech_lang(p.language if p else None)
-    up = found.upcoming
+def _household_lang(found: booking.Household) -> str:
+    return speech.speech_lang(found.patients[-1].language if found.patients else None)
+
+
+def _lookup_payload(found: booking.Household, settings: Settings, now: datetime) -> dict:
+    lang = _household_lang(found)
     return {
-        "found": p is not None,
+        "found": bool(found.patients),
         "caller_status": found.caller_status,
-        "patient": {"name": p.name, "age": p.age, "language": p.language} if p else None,
-        "upcoming": (
+        "household": [{"name": p.name, "age": p.age, "language": p.language} for p in found.patients],
+        "upcoming": [
             {
                 "appointment_id": up.appointment.id,
+                "patient": (found.by_id(up.appointment.patient_id) or Patient(phone="")).name,
                 "doctor": up.doctor.name,
                 "department": up.appointment.department,
                 "start_at": up.slot.start_at.isoformat(),
                 "token": up.appointment.token,
             }
-            if up
-            else None
-        ),
+            for up in found.upcoming
+        ],
         "has_prescription": found.prescription is not None,
-        "say": _upcoming_say(up, lang, settings, now) if up else "",
+        "say": _upcoming_lines(found, lang, settings, now),
     }
 
 
@@ -136,6 +170,7 @@ def pre_call(
         "hospital_name": settings.hospital_name_for("hi-IN"),
         "caller_status": "new",
         "caller_known": "no",
+        "household": "",
         "patient_name": "",
         "patient_age": "",
         "patient_language": "",
@@ -147,16 +182,17 @@ def pre_call(
         phone = None
     if phone:
         found = booking.lookup(session, phone, now, settings.demo_timezone)
-        payload = _lookup_payload(found, settings, now)
-        p = found.patient
         context.update(
             caller_status=found.caller_status,
-            caller_known="yes" if p else "no",
-            patient_name=(p.name or "") if p else "",
-            patient_age=str(p.age) if p and p.age is not None else "",
-            patient_language=p.language if p else "",
-            upcoming_say=payload["say"],
+            caller_known="yes" if found.patients else "no",
+            household=_household_text(found),
+            patient_language=found.patients[-1].language if found.patients else "",
+            upcoming_say=_upcoming_lines(found, _household_lang(found), settings, now),
         )
+        # Only name the caller when one person uses this phone; otherwise never guess.
+        if len(found.patients) == 1:
+            p = found.patients[0]
+            context.update(patient_name=p.name or "", patient_age=str(p.age) if p.age is not None else "")
     log_event(
         session,
         EventKind.CALL,
@@ -165,6 +201,7 @@ def pre_call(
             "workflow_run_id": call.get("workflow_run_id"),
             "phone": phone,
             "caller_status": context["caller_status"],
+            "household_size": len(context["household"].split(", ")) if context["household"] else 0,
             "latency_ms": int((time.monotonic() - t0) * 1000),
         },
     )
@@ -181,7 +218,8 @@ def lookup_patient(
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
     out = _lookup_payload(booking.lookup(session, phone, now, settings.demo_timezone), settings, now)
-    _log_tool(session, "lookup_patient", t0, {"phone": phone}, {"found": out["found"], "caller_status": out["caller_status"]})
+    _log_tool(session, "lookup_patient", t0, {"phone": phone},
+              {"found": out["found"], "caller_status": out["caller_status"], "household_size": len(out["household"])})
     return out
 
 
@@ -244,12 +282,12 @@ async def book_appointment(
 
     patient = booking.upsert_patient(session, phone, name=req.name, age=req.age, language=lang)
     department = booking.booking_department(result.department, req.age)
-    # A repeat caller is only "already booked" for the same department; a
-    # different problem gets its own visit.
+    # "Already booked" only for this patient in this department: another family
+    # member, or the same person with a different problem, gets a new visit.
     existing = booking.upcoming_appointment(session, patient.id, now, settings.demo_timezone, department)
     if existing:
         session.commit()
-        out = _booking_out(existing, lang, settings, today, already=True)
+        out = _booking_out(existing, patient, req.name, lang, settings, today, already=True)
         _log_tool(session, "book_appointment", t0, req.model_dump(), out)
         return out
 
@@ -282,7 +320,7 @@ async def book_appointment(
     session.refresh(appt)
     sms_event = queue_booking_sms(session, settings, patient, appt, doctor, slot)
     background.add_task(deliver_sms, sms_event.id, sms_sender)
-    out = _booking_out(booking.Upcoming(appt, slot, doctor), lang, settings, today, already=False)
+    out = _booking_out(booking.Upcoming(appt, slot, doctor), patient, req.name, lang, settings, today, already=False)
     _log_tool(session, "book_appointment", t0, req.model_dump(), {**out, "triage_source": result.source})
     return out
 
@@ -292,7 +330,9 @@ def _sentence(text: str) -> str:
     return text.strip().rstrip(".।") + "."
 
 
-def _booking_out(up: booking.Upcoming, lang: str, settings: Settings, today, *, already: bool) -> dict:
+def _booking_out(
+    up: booking.Upcoming, patient: Patient, spoken_name: str, lang: str, settings: Settings, today, *, already: bool
+) -> dict:
     start = speech.local_dt(up.slot.start_at, settings.demo_timezone)
     say_lang = speech.speech_lang(lang)
     return {
@@ -300,6 +340,7 @@ def _booking_out(up: booking.Upcoming, lang: str, settings: Settings, today, *, 
         "already_booked": already,
         "is_emergency": False,
         "appointment_id": up.appointment.id,
+        "patient_name": patient.name,
         "doctor": up.doctor.name,
         "department": up.appointment.department,
         "date": start.date().isoformat(),
@@ -307,8 +348,9 @@ def _booking_out(up: booking.Upcoming, lang: str, settings: Settings, today, *, 
         "token": up.appointment.token,
         "say": speech.booking_say(
             lang=say_lang,
+            patient_name=spoken_name,
             token=up.appointment.token,
-            doctor_local=up.doctor.name_od if say_lang == "od-IN" else up.doctor.name_hi,
+            doctor_local=_doctor_local(up.doctor, say_lang),
             start_local=start,
             today=today,
             already=already,
@@ -318,25 +360,36 @@ def _booking_out(up: booking.Upcoming, lang: str, settings: Settings, today, *, 
 
 @router.post("/get_prescription")
 def get_prescription(
-    req: PhoneRequest,
+    req: PrescriptionRequest,
     session: Session = Depends(get_session),
 ) -> dict:
+    """Latest finalised prescription of the named household member, or of anyone
+    on this phone when no name is given (M7 refines the dialogue)."""
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
-    patient = booking.find_patient(session, phone)
-    rx = booking.latest_prescription(session, patient.id) if patient else None
-    lang = speech.speech_lang(patient.language if patient else None)
+    patients = booking.household_patients(session, phone)
+    named = booking.match_patient(patients, req.name) if req.name else None
+    ids = [named.id] if named else ([] if req.name else [p.id for p in patients])
+    rx = booking.latest_prescription(session, ids)
+    owner = next((p for p in patients if rx and p.id == _appointment_patient(session, rx.appointment_id)), None)
+    lang = speech.speech_lang((owner or named or (patients[-1] if patients else None) or Patient(phone="")).language)
     if rx is None or not rx.patient_lang_text:
         out = {"found": False, "say": speech.NO_PRESCRIPTION_SAY[lang]}
     else:
         out = {
             "found": True,
             "appointment_id": rx.appointment_id,
+            "patient_name": owner.name if owner else None,
             "follow_up_date": rx.follow_up_date.isoformat() if rx.follow_up_date else None,
             "say": f"{speech.PRESCRIPTION_INTRO[lang]} {rx.patient_lang_text}",
         }
-    _log_tool(session, "get_prescription", t0, {"phone": phone}, {"found": out["found"]})
+    _log_tool(session, "get_prescription", t0, {"phone": phone, "name": req.name}, {"found": out["found"]})
     return out
+
+
+def _appointment_patient(session: Session, appointment_id: int) -> int | None:
+    appt = session.get(Appointment, appointment_id)
+    return appt.patient_id if appt else None
 
 
 @router.post("/ask_doctor")
@@ -347,11 +400,15 @@ async def ask_doctor(
 ) -> dict:
     t0 = time.monotonic()
     phone = parse_phone(req.phone)
-    patient = booking.find_patient(session, phone)
-    lang = resolve_lang(req.language or (patient.language if patient else None), req.question)
-    if patient is None:
-        patient = booking.upsert_patient(session, phone, name=None, age=None, language=lang)
-    latest = booking.latest_appointment(session, patient.id)
+    patients = booking.household_patients(session, phone)
+    patient = booking.match_patient(patients, req.name)
+    lang = resolve_lang(req.language or (patient or (patients[-1] if patients else Patient(phone=""))).language, req.question)
+    if patient is None and (req.name or not patients):
+        patient = booking.upsert_patient(session, phone, name=req.name, age=None, language=lang)
+    ids = [patient.id] if patient else [p.id for p in patients]
+    latest = booking.latest_appointment(session, ids)
+    if patient is None:  # unnamed question on a shared phone: attach to the latest visit's patient
+        patient = next((p for p in patients if latest and p.id == latest.patient_id), patients[-1])
     question = DoctorQuestion(
         patient_id=patient.id,
         appointment_id=latest.id if latest else None,
@@ -362,5 +419,5 @@ async def ask_doctor(
     session.commit()
     session.refresh(question)
     out = {"logged": True, "question_id": question.id, "say": speech.QUESTION_LOGGED_SAY[speech.speech_lang(lang)]}
-    _log_tool(session, "ask_doctor", t0, {"phone": phone, "question": req.question}, out)
+    _log_tool(session, "ask_doctor", t0, {"phone": phone, "name": req.name, "question": req.question}, out)
     return out
