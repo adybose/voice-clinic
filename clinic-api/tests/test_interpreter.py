@@ -860,3 +860,49 @@ async def test_long_or_first_turns_are_not_relabelled():
                                                 long: (False, "My throat hurts.", "doctor")}),
                                 [T(first, Language.HI_IN), T(long, Language.HI_IN)])
     assert [(x["role"], x["role_source"]) for x in turns(down)] == [("doctor", "first_turn"), ("patient", "alternation")]
+
+
+PHANTOM = ("खांसी, जुकाम, गले में दर्द, पेट, पेट दर्द, सिरदर्द, छाती, उल्टी, दस्त, चक्कर, सूजन, गोली, दवा, "
+           "खाना खाने से पहले, खाना खाने के बाद।")
+
+
+def test_echo_of_the_hint_list_is_recognised():
+    from clinic_api.interpreter.keyterms import echoes_keyterms, keyterms_for
+    terms = keyterms_for("en-IN", "hi-IN")
+    assert echoes_keyterms(PHANTOM, terms)
+    assert not echoes_keyterms("मुझे खांसी और बुखार है।", terms)
+    assert not echoes_keyterms("दर्द, बुखार।", terms)
+    assert not echoes_keyterms("Fever, cough and a sore throat since Monday, doctor.", terms)
+
+
+async def _router_with_terms(state, translation, frames, **kw):
+    from clinic_api.interpreter.keyterms import keyterms_for
+    saved = []
+
+    async def translate(text, src, dst, role, context, gender=None):
+        saved.append(("translate", text))
+        return translation
+
+    router = TurnRouter(state, translate, lambda r: saved.append(r) or 50, stop_secs=0.8, clock=lambda: 10.0,
+                        voices={"doctor": "rahul", "patient": "priya"}, hold_secs=0.05,
+                        keyterms=keyterms_for("en-IN", "hi-IN"), **kw)
+    down, _ = await run_test(router, frames_to_send=frames)
+    return down, saved
+
+
+async def test_router_drops_the_phantom_hint_list():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    f = T(PHANTOM, Language.HI_IN)
+    f.result = {"language_probability": 0.146}
+    down, saved = await _router_with_terms(state, Translation("", True, "list", "gemini", 500), [f, SleepFrame(sleep=0.15)])
+    assert saved == [] and speaks(down) == [] and turns(down) == []
+
+
+async def test_very_low_confidence_never_asks_to_repeat():
+    state = TurnState("en-IN", "hi-IN")
+    state.turns_seen = 1
+    f = T("मुझे वो वाली चीज़ चाहिए थी।", Language.HI_IN)
+    f.result = {"language_probability": 0.2}
+    down, _ = await _router_with_terms(state, Translation("", True, "unclear", "gemini", 500), [f, SleepFrame(sleep=0.15)])
+    assert speaks(down) == [] and turns(down)[0]["skipped"] is True

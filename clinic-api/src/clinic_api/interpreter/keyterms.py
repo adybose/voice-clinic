@@ -1,6 +1,8 @@
 """Recognition hints for Sarvam STT (saaras:v4 accepts at most 50 key terms):
 common symptoms, body parts and medicine words a clinic conversation uses."""
 
+import re
+
 KEYTERMS_LIMIT = 50
 
 EN_TERMS = [
@@ -30,3 +32,14 @@ def keyterms_for(*langs: str) -> list[str]:
     for lang in dict.fromkeys(langs):
         out += [t for t in BY_LANG.get(lang, []) if t not in out]
     return out[:KEYTERMS_LIMIT]
+
+
+def echoes_keyterms(text: str, terms: list[str], min_pieces: int = 3, share: float = 0.6) -> bool:
+    """With no words in the audio (a long "aaaa"), the recogniser can read back its
+    hint list: "खांसी, जुकाम, गले में दर्द, पेट, …". Such a transcript is a list of our
+    terms, not speech."""
+    pieces = [p.strip().lower() for p in re.split(r"[,،।.!?]+", text) if p.strip()]
+    if len(pieces) < min_pieces:
+        return False
+    known = {t.lower() for t in terms}
+    return sum(p in known for p in pieces) / len(pieces) >= share

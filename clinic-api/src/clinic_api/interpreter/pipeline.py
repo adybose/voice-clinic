@@ -59,8 +59,9 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     stop_secs = settings.interpreter_vad_stop_secs
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=stop_secs)))
     stt_settings = SarvamHttpSTTService.Settings(model=settings.interpreter_stt_model) if settings.interpreter_stt_model else None
+    terms = keyterms_for(info.doctor_lang, info.patient_lang)
     stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings,
-                                keyterms=keyterms_for(info.doctor_lang, info.patient_lang))
+                                keyterms=terms)
     tts = SarvamTTSService(
         api_key=settings.sarvam_api_key,
         voice_id=settings.sarvam_tts_speaker or None,
@@ -86,6 +87,7 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
         voices=voices(info, settings),
         genders={"doctor": info.doctor_gender, "patient": info.patient_gender},
         hold_secs=settings.interpreter_hold_secs,
+        keyterms=terms,
     )
     clock = TurnClock(save_timing=store.save_timing)
     pipeline = Pipeline([transport.input(), EchoGate(), vad, stt, router, tts, clock, transport.output()])

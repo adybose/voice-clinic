@@ -453,3 +453,7 @@ The user reported a few early cut-offs, all at mid-sentence pauses ("You take th
 - **Hesitations anywhere:** uh, um, er, hm, हम्म, उम्म are removed inside sentences too; "ah"/"a"/"आ" are kept (real words, "say ah").
 - **Known limit:** words the recogniser drops ("…there is some inflammation" came back as "That.") can't be recovered; the doctor now sees "Not translated" instead of a wrong sentence being spoken.
 
+### Interpreter: phantom transcripts from the hint list (30 Nov 2026, session 19)
+- A patient's long "aaaaaa" came back from Sarvam as our own Hindi key-term list ("खांसी, जुकाम, गले में दर्द, …"), with `language_probability` 0.146. With no words in the audio, the recogniser read back its hints. `keyterms.echoes_keyterms` drops a transcript of 3 or more comma/danda-separated pieces when 60% or more of them are exact hint terms; there is no turn, no translation and nothing spoken.
+- **Very low recognition confidence** (`language_probability` < 0.3) combined with an unsure translation is skipped quietly; it never asks to repeat.
+

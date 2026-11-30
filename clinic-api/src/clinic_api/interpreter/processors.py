@@ -34,6 +34,7 @@ from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.transcriptions.language import Language
 
 from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA, detect_script, normalise_lang
+from clinic_api.interpreter.keyterms import echoes_keyterms
 from clinic_api.interpreter.translate import ContextTurn, Translation
 from clinic_api.interpreter.turns import TurnDecision, TurnState, other
 
@@ -134,7 +135,8 @@ AUX_MIN_WORDS = 4
 
 # Pure hesitation, never a word or an instruction: removed anywhere in a sentence ("no problem. uh, I'll…").
 HESITATIONS = {"uh", "um", "uhm", "er", "erm", "hm", "mhm", "हम्म", "हम्", "उम्म", "उम्"}
-CONTEXT_MAX_WORDS = 5  # the translator's "who said it" can relabel only turns this short
+CONTEXT_MAX_WORDS = 5
+LOW_RECOGNITION = 0.3  # Sarvam language_probability below this: the recogniser barely heard words  # the translator's "who said it" can relabel only turns this short
 
 # Not stripped from the start or end of a longer sentence: real words there ("A tablet…", "आ गया").
 KEEP_AT_EDGE = {"a", "अ", "आ", "ଆ"}
@@ -226,8 +228,10 @@ class TurnRouter(FrameProcessor):
 
     def __init__(self, state: TurnState, translate, save_turn: SaveTurn, stop_secs: float,
                  clock: Callable[[], float] = now, voices: dict[str, str | None] | None = None,
-                 genders: dict[str, str | None] | None = None, hold_secs: float = HOLD_SECS, **kwargs) -> None:
+                 genders: dict[str, str | None] | None = None, hold_secs: float = HOLD_SECS,
+                 keyterms: list[str] | None = None, **kwargs) -> None:
         super().__init__(**kwargs)
+        self._keyterms = keyterms or []
         self.state = state
         self._translate = translate
         self._save = save_turn
@@ -266,6 +270,10 @@ class TurnRouter(FrameProcessor):
         text = (frame.text or "").strip()
         vad_stop = self._vad_stop or self._clock()
         self._vad_stop = None
+        if self._keyterms and echoes_keyterms(text, self._keyterms):
+            logger.warning(f"dropping a transcript that echoes the STT hint list: {text!r}")
+            self._vad_stop = None
+            return
         if not has_letters(text) or is_filler(text):
             logger.debug(f"dropping noise or filler: {text!r}")
             return
@@ -341,7 +349,9 @@ class TurnRouter(FrameProcessor):
                 self._genders.get(decision.role),
             )
         decision, understood = self._who_said_it(decision, result, text)
-        skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS or decision.role_source == "context")
+        low = decision.language_probability is not None and decision.language_probability < LOW_RECOGNITION
+        skipped = result.unsure and (unfinished or word_count(text) <= SHORT_WORDS or decision.role_source == "context"
+                                     or low)
         if result.unsure and not skipped and may_wait:
             # The speaker may only have paused: wait for more before interrupting with "please repeat".
             self.state.turns_seen -= 1  # decided again when relayed
