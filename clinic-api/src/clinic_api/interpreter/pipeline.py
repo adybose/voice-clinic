@@ -1,0 +1,76 @@
+"""Builds one interpreter pipeline per session:
+
+transport.input -> EchoGate -> VAD (Silero) -> Sarvam STT (auto language)
+  -> TurnRouter (role, translate, speak) -> Sarvam TTS -> TurnClock -> transport.output
+"""
+
+from dataclasses import dataclass
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.services.sarvam.stt import SarvamHttpSTTService
+from pipecat.services.sarvam.tts import SarvamTTSService
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+from clinic_api.ai.gemini import GeminiClient
+from clinic_api.ai.sarvam import SarvamClient
+from clinic_api.config import Settings
+from clinic_api.interpreter import store
+from clinic_api.interpreter.processors import PIPECAT_LANGUAGE, EchoGate, TurnClock, TurnRouter
+from clinic_api.interpreter.translate import translate_turn
+from clinic_api.interpreter.turns import TurnState
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    session_id: int
+    appointment_id: int
+    kind: str
+    doctor_lang: str
+    patient_lang: str
+
+
+def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: Settings) -> PipelineTask:
+    transport = SmallWebRTCTransport(
+        webrtc_connection=connection,
+        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+    )
+    stop_secs = settings.interpreter_vad_stop_secs
+    vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=stop_secs)))
+    stt_settings = SarvamHttpSTTService.Settings(model=settings.interpreter_stt_model) if settings.interpreter_stt_model else None
+    stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings)
+    tts = SarvamTTSService(
+        api_key=settings.sarvam_api_key,
+        voice_id=settings.sarvam_tts_speaker or None,
+        settings=SarvamTTSService.Settings(language=PIPECAT_LANGUAGE[info.patient_lang]),
+    )
+    gemini, sarvam = GeminiClient(settings), SarvamClient(settings)
+
+    async def translate(text: str, src: str, dst: str):
+        return await translate_turn(text, src, dst, gemini, sarvam)
+
+    router = TurnRouter(
+        TurnState(info.doctor_lang, info.patient_lang),
+        translate,
+        save_turn=lambda record: store.save_turn(info.session_id, record),
+        stop_secs=stop_secs,
+    )
+    clock = TurnClock(save_timing=store.save_timing)
+    pipeline = Pipeline([transport.input(), EchoGate(), vad, stt, router, tts, clock, transport.output()])
+    task = PipelineTask(
+        pipeline,
+        params=PipelineParams(enable_metrics=True),
+        idle_timeout_secs=30 * 60,
+        name=f"interpreter-{info.session_id}",
+    )
+
+    @transport.event_handler("on_client_disconnected")
+    async def _on_disconnected(_transport, _client):
+        await task.cancel()
+
+    return task

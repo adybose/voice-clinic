@@ -1,0 +1,147 @@
+"""Interpreter sessions (FR-C2, FR-C3): Start creates a session and a one-time
+WebRTC offer URL for the browser transport; Stop ends the pipeline."""
+
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel
+from sqlmodel import Session, col, select
+
+from clinic_api.ai.lang import PATIENT_LANGS
+from clinic_api.auth import current_doctor
+from clinic_api.db import get_session
+from clinic_api.interpreter.manager import SessionManager, ice_servers
+from clinic_api.interpreter.pipeline import SessionInfo
+from clinic_api.models import Appointment, AppointmentStatus, Doctor, InterpreterSession, Slot, Turn
+
+router = APIRouter(prefix="/api", tags=["interpreter"])
+
+
+def get_manager(request: Request) -> SessionManager:
+    return request.app.state.sessions
+
+
+class StartRequest(BaseModel):
+    kind: Literal["consultation", "prescription"] = "consultation"
+    patient_lang: str | None = None
+
+
+def _turn(t: Turn) -> dict:
+    return {
+        "id": t.id, "role": t.role, "role_source": t.role_source, "detected_lang": t.detected_lang,
+        "source_text": t.source_text, "translated_text": t.translated_text, "unsure": t.unsure,
+        "stt_ms": t.stt_ms, "translate_ms": t.translate_ms, "tts_first_audio_ms": t.tts_first_audio_ms,
+        "total_ms": t.total_ms, "created_at": t.created_at.isoformat(),
+    }
+
+
+def _owned_session(session: Session, session_id: int, doctor: Doctor) -> InterpreterSession:
+    sess = session.get(InterpreterSession, session_id)
+    if sess is None:
+        raise HTTPException(404, "session not found")
+    appt = session.get(Appointment, sess.appointment_id)
+    if session.get(Slot, appt.slot_id).doctor_id != doctor.id:
+        raise HTTPException(403, "This session belongs to another doctor.")
+    return sess
+
+
+@router.post("/appointments/{appointment_id}/sessions")
+async def start_session(
+    appointment_id: int,
+    req: StartRequest = Body(default_factory=StartRequest),
+    session: Session = Depends(get_session),
+    doctor: Doctor = Depends(current_doctor),
+    manager: SessionManager = Depends(get_manager),
+) -> dict:
+    appt = session.get(Appointment, appointment_id)
+    if appt is None:
+        raise HTTPException(404, "appointment not found")
+    if session.get(Slot, appt.slot_id).doctor_id != doctor.id:
+        raise HTTPException(403, "This appointment belongs to another doctor.")
+    patient_lang = req.patient_lang or appt.language
+    if patient_lang not in PATIENT_LANGS:
+        raise HTTPException(422, f"patient language must be one of {', '.join(PATIENT_LANGS)}")
+
+    # One live session per appointment: a new Start replaces an old one.
+    for old_id in await manager.stop_appointment(appointment_id):
+        old = session.get(InterpreterSession, old_id)
+        if old and old.ended_at is None:
+            old.ended_at = datetime.now(UTC)
+            session.add(old)
+
+    sess = InterpreterSession(appointment_id=appointment_id, kind=req.kind,
+                              doctor_lang=doctor.language, patient_lang=patient_lang)
+    session.add(sess)
+    if appt.status == AppointmentStatus.BOOKED:
+        appt.status = AppointmentStatus.IN_CONSULTATION
+        session.add(appt)
+    session.commit()
+    session.refresh(sess)
+    key = manager.register(SessionInfo(sess.id, appointment_id, sess.kind, sess.doctor_lang, sess.patient_lang))
+    return {
+        "session_id": sess.id,
+        "kind": sess.kind,
+        "doctor_lang": sess.doctor_lang,
+        "patient_lang": sess.patient_lang,
+        "connection_url": f"/api/sessions/{sess.id}/offer?key={key}",
+        "ice_servers": ice_servers(manager.settings),
+    }
+
+
+@router.post("/sessions/{session_id}/offer")
+async def session_offer(
+    session_id: int,
+    body: dict = Body(...),
+    key: str = Query(default=""),
+    manager: SessionManager = Depends(get_manager),
+) -> dict:
+    run = manager.check(session_id, key)
+    if run is None:
+        raise HTTPException(403, "invalid session key")
+    return await manager.offer(run, body)
+
+
+@router.patch("/sessions/{session_id}/offer", status_code=204)
+async def session_ice(
+    session_id: int,
+    body: dict = Body(...),
+    key: str = Query(default=""),
+    manager: SessionManager = Depends(get_manager),
+) -> Response:
+    run = manager.check(session_id, key)
+    if run is None:
+        raise HTTPException(403, "invalid session key")
+    await manager.patch(run, body)
+    return Response(status_code=204)
+
+
+@router.post("/sessions/{session_id}/stop")
+async def stop_session(
+    session_id: int,
+    session: Session = Depends(get_session),
+    doctor: Doctor = Depends(current_doctor),
+    manager: SessionManager = Depends(get_manager),
+) -> dict:
+    sess = _owned_session(session, session_id, doctor)
+    await manager.stop(session_id)
+    if sess.ended_at is None:
+        sess.ended_at = datetime.now(UTC)
+        session.add(sess)
+        session.commit()
+    return {"session_id": session_id, "ended_at": sess.ended_at.isoformat(), "turns": session_turns(session, session_id)}
+
+
+def session_turns(session: Session, session_id: int) -> list[dict]:
+    return [_turn(t) for t in session.exec(
+        select(Turn).where(Turn.session_id == session_id).order_by(col(Turn.id))).all()]
+
+
+@router.get("/sessions/{session_id}/turns")
+def get_turns(
+    session_id: int,
+    session: Session = Depends(get_session),
+    doctor: Doctor = Depends(current_doctor),
+) -> list[dict]:
+    _owned_session(session, session_id, doctor)
+    return session_turns(session, session_id)

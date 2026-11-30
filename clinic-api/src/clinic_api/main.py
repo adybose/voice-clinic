@@ -10,7 +10,7 @@ from sqlmodel import Session
 
 from clinic_api.config import get_settings
 from clinic_api.db import get_engine, get_session, init_db
-from clinic_api.routes import admin, auth, doctor, tools
+from clinic_api.routes import admin, auth, doctor, sessions, tools
 
 
 log = logging.getLogger("clinic_api")
@@ -24,7 +24,11 @@ async def lifespan(_app: FastAPI):
 
     if doctors_without_login(get_engine()):
         log.warning(NO_LOGIN_HINT)
+    from clinic_api.interpreter.manager import SessionManager
+
+    _app.state.sessions = SessionManager(get_settings())
     yield
+    await _app.state.sessions.shutdown()
 
 
 def create_app() -> FastAPI:
@@ -51,6 +55,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router)
     app.include_router(doctor.router)
     app.include_router(auth.router)
+    app.include_router(sessions.router)
     return app
 
 

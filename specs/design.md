@@ -304,3 +304,21 @@ Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 5543
 - **English for the doctor:** `Patient.name_en`, `Appointment.since_when_en` and `current_medicines_en` come from one Gemini live JSON call at booking (`english.py`), in parallel with triage. The name is transliterated, not translated, and the two answers are translated with their questions as context. Fallbacks: Sarvam `/transliterate` and `/translate`. `complaint_en` is now the complaint alone. The appointment page shows English first, with the patient's words below, for complaint, since and medicines, and the English name with the original-script name under it.
 - **Schema changes without losing data:** `db.migrate_add_columns()` (run by `init_db`) adds missing nullable columns and indexes to an existing SQLite file. `python -m clinic_api.backfill` fills doctor profiles and passwords and the English fields for existing bookings; it is idempotent.
 
+### Interpreter (M5, 30 Nov 2026; checked against pipecat-ai 1.17)
+- **Pipeline per session:** `transport.input()` → `EchoGate` → `VADProcessor(SileroVADAnalyzer(VADParams(stop_secs=INTERPRETER_VAD_STOP_SECS)))` → `SarvamHttpSTTService` → `TurnRouter` → `SarvamTTSService` → `TurnClock` → `transport.output()`. `PipelineTask` adds RTVI itself; any `RTVIServerMessageFrame` reaches the app.
+  - STT is the segmented HTTP service: one REST call per VAD segment, `saaras:v4`, automatic language detection. The detected `language_code` comes back on each `TranscriptionFrame`.
+  - `SARVAM_STT_MODEL=saarika:v2.5` is only for file STT; the streaming services accept `saaras:v3`/`v4`, so there is a separate optional `INTERPRETER_STT_MODEL`.
+- **Signalling (deviation from the endpoint table):** `POST /api/appointments/{id}/sessions` (owning doctor, Bearer) creates the session and returns a per-session `connection_url` (`/api/sessions/{id}/offer?key=…`, random key checked with `hmac.compare_digest`). The browser transport POSTs its SDP offer there and PATCHes ICE candidates to the same URL, which Pipecat's `SmallWebRTCRequestHandler` handles. `POST /api/sessions/{id}/stop` and `GET /api/sessions/{id}/turns` need the owning doctor.
+  - A new Start for the same appointment stops the previous session. The appointment becomes `in_consultation`.
+  - `SessionManager` runs each `PipelineTask` with `PipelineRunner(handle_sigint=False)` and `add_workers()`, cancels it when the client disconnects, on Stop, or at shutdown.
+  - `WEBRTC_ICE_SERVERS` is optional; on the same Wi-Fi, host candidates are enough.
+- **Roles (FR-C5):** the doctor is expected first, then alternation. The detected language (STT code, else script) overrides when it equals one party's language (`role_source=language_check`).
+- **Translation (FR-C8–C10):** one Gemini live JSON call with the glossary and a "never add, answer, advise or explain" rule. A translation not in the listener's script counts as unsure (this catches answers and wrong-language output). Sarvam formal is the fallback. Unsure or very short input → a fixed "please repeat" line in the speaker's language, and the same speaker stays expected.
+- **Echo (FR-C6):** `EchoGate` drops mic audio, VAD and transcription frames from bot-started to bot-stopped speaking, plus a 300 ms tail.
+- **Timings per turn** (`turns` table and `turn` / `turn_timing` messages):
+  - `stt_ms`: VAD stop → transcript.
+  - `translate_ms`.
+  - `tts_first_audio_ms`: speak → first TTS audio.
+  - `total_ms`: estimated end of speech (VAD stop − `stop_secs`) → first translated audio, i.e. including the end-of-turn silence, as in the 2.5 s budget.
+- **Smoke test (30 Nov):** an aiortc client against a second API instance (copy of the DB): session created, SDP answer with an audio m-line, peer `connected`, pipeline linked in the order above, Stop clean.
+

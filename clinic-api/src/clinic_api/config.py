@@ -44,6 +44,11 @@ class Settings(BaseModel):
     clinic_db_path: Path = REPO_ROOT / "data" / "clinic.db"
     audio_dir: Path = REPO_ROOT / "data" / "audio"
 
+    # Interpreter (M5)
+    interpreter_vad_stop_secs: float = 0.8  # silence that ends an utterance
+    interpreter_stt_model: str = ""  # blank = Pipecat's default streaming model (saaras:v4)
+    webrtc_ice_servers: str = ""  # comma-separated STUN/TURN URLs; blank works on the same Wi-Fi
+
     # Demo
     doctor_demo_password: str = ""  # one password for every seeded doctor (provider login)
     hospital_name: str = ""

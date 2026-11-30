@@ -28,8 +28,8 @@ Work top to bottom. For each task: implement, run its **Check**, tick the box, c
 - [x] **T4.3 HTTPS for the tablet:** `scripts/start-doctor-tunnel.sh` runs `cloudflared tunnel --url http://localhost:5173` and prints the URL. **Check [HUMAN]:** the tablet opens the app on the same Wi-Fi.
 
 ## M5 Hands-free interpreter
-- [ ] **T5.1 Session API:** `POST /api/appointments/{id}/sessions` (kind consultation|prescription, WebRTC offer → answer), `POST /api/sessions/{id}/stop`. One pipeline per session.
-- [ ] **T5.2 Pipeline:** SmallWebRTC transport → echo gate → Silero VAD (~0.8 s) → Sarvam STT (auto language) → turn router → translator → Sarvam TTS (listener language) → output; per-turn timings; RTVI events to the client. FR-C3..C10. **Check:** unit tests for the turn router (alternation, language override, unsure → repeat prompt, no answering) and the translator prompt/JSON parsing.
+- [x] **T5.1 Session API:** `POST /api/appointments/{id}/sessions` (kind consultation|prescription, WebRTC offer → answer), `POST /api/sessions/{id}/stop`. One pipeline per session.
+- [x] **T5.2 Pipeline:** SmallWebRTC transport → echo gate → Silero VAD (~0.8 s) → Sarvam STT (auto language) → turn router → translator → Sarvam TTS (listener language) → output; per-turn timings; RTVI events to the client. FR-C3..C10. **Check:** unit tests for the turn router (alternation, language override, unsure → repeat prompt, no answering) and the translator prompt/JSON parsing.
 - [ ] **T5.3 Client:** one Start/Stop button, status line, live two-language transcript with speaker labels and unsure markers, latency badge per turn. **Check [HUMAN]:** a real Hindi ↔ English conversation; turns show total latency ≤ 2.5 s for Hindi in most turns.
 - [ ] **T5.4 Latency tuning:** stream translation into TTS sentence by sentence; measure; record results in `specs/design.md`. Optional switch `INTERPRETER_MODE=gemini_live` to try a Gemini Live model; keep only if it beats the cascade and never answers on its own.
 
