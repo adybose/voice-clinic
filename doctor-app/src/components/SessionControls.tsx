@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { InterpreterClient, InterpreterFactory } from "../interpreter";
 import { langLabel, PATIENT_LANGS } from "../lang";
-import type { InterpreterStatus, InterpreterTurn, LangCode, SessionKind } from "../types";
+import type { Gender, InterpreterStatus, InterpreterTurn, LangCode, SessionKind } from "../types";
 import Transcript from "./Transcript";
 
 const STATUS_TEXT: Record<InterpreterStatus, string> = {
@@ -32,14 +32,17 @@ interface Props {
   doctorLang: LangCode;
   patientLang: LangCode;
   onPatientLang: (lang: LangCode) => void;
+  patientGender?: Gender | null;
   kind?: SessionKind;
   factory?: InterpreterFactory;
 }
 
 /** FR-C2..C7: one Start/Stop button for the hands-free interpreter, a status line and a live transcript. */
 export default function SessionControls({
-  appointmentId, doctorLang, patientLang, onPatientLang, kind = "consultation", factory = lazyInterpreter,
+  appointmentId, doctorLang, patientLang, onPatientLang, patientGender = null, kind = "consultation",
+  factory = lazyInterpreter,
 }: Props) {
+  const [gender, setGender] = useState<Gender | null>(patientGender);
   const audio = useRef<HTMLAudioElement>(null);
   const client = useRef<InterpreterClient | null>(null);
   const [status, setStatus] = useState<InterpreterStatus>("idle");
@@ -57,9 +60,16 @@ export default function SessionControls({
     const c = factory(
       {
         onStatus: setStatus,
-        onTurn: (t) => setTurns((list) => [...list.filter((x) => x.id !== t.id), t]),
+        // The translation shows when its audio starts (turn_timing), so text and voice arrive together.
+        onTurn: (t) =>
+          setTurns((list) => [
+            ...list.filter((x) => x.id !== t.id),
+            { ...t, pending: Boolean(t.translated_text) && !t.skipped },
+          ]),
         onTiming: (id, tts, total) =>
-          setTurns((list) => list.map((t) => (t.id === id ? { ...t, tts_first_audio_ms: tts, total_ms: total } : t))),
+          setTurns((list) =>
+            list.map((t) => (t.id === id ? { ...t, tts_first_audio_ms: tts, total_ms: total, pending: false } : t)),
+          ),
         onError: setError,
         onEnded: () => {
           setRunning(false);
@@ -70,7 +80,7 @@ export default function SessionControls({
     );
     client.current = c;
     try {
-      await c.start(appointmentId, kind, patientLang);
+      await c.start(appointmentId, kind, patientLang, gender);
       setRunning(true);
       setStatus((s) => (s === "connecting" || s === "idle" ? "listening_doctor" : s));
     } catch (e) {
@@ -118,6 +128,23 @@ export default function SessionControls({
             ))}
           </select>
         </label>
+        <div className="voice-pick" role="group" aria-label="Patient voice">
+          <span className="label">Patient voice</span>
+          <div className="segmented">
+            {(["female", "male"] as Gender[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={gender === g ? "seg seg-on" : "seg"}
+                aria-pressed={gender === g}
+                disabled={running || busy}
+                onClick={() => setGender(g)}
+              >
+                {g === "female" ? "Female" : "Male"}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       <button className={running ? "start stop" : "start"} disabled={busy} onClick={running ? stop : start}>
         {busy ? (running ? "Stopping…" : "Starting…") : running ? "Stop" : "Start"}

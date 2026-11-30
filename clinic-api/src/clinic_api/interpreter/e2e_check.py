@@ -59,7 +59,7 @@ async def main(wav: Path) -> int:
     pc = RTCPeerConnection()
     player = MediaPlayer(str(wav))
     pc.addTrack(player.audio)
-    got_audio = {"frames": 0}
+    got_audio = {"frames": 0, "at_turn": 0}
 
     @pc.on("track")
     def on_track(track):
@@ -94,10 +94,15 @@ async def main(wav: Path) -> int:
         elif kind == "server-message":
             d = msg.get("data") or {}
             if d.get("type") == "turn":
-                print(stamp(), f"TURN {d['role']}: {d['source_text']!r} -> {d['translated_text']!r} unsure={d['unsure']} stt={d['stt_ms']}ms translate={d['translate_ms']}ms")
+                got_audio["at_turn"] = got_audio["frames"]
+                print(stamp(), f"TURN {d['role']}: {d['source_text']!r} -> {d['translated_text']!r} voice={d.get('voice')} "
+                               f"unsure={d['unsure']} stt={d['stt_ms']}ms translate={d['translate_ms']}ms")
             elif d.get("type") == "turn_timing":
                 print(stamp(), f"  timing: tts_first_audio={d['tts_first_audio_ms']}ms total={d['total_ms']}ms")
             elif d.get("type") == "status":
+                if d["status"].startswith("listening") and got_audio["frames"] > got_audio["at_turn"]:
+                    print(stamp(), f"  audio frames played for that turn: {got_audio['frames'] - got_audio['at_turn']}")
+                    got_audio["at_turn"] = got_audio["frames"]
                 print(stamp(), "  status:", d["status"])
         elif kind in ("error", "error-response"):
             print(stamp(), "RTVI error:", msg.get("data"))

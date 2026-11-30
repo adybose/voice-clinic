@@ -1,5 +1,5 @@
 import type {
-  AppointmentDetail, Clinic, DayList, Doctor, DoctorProfile, InterpreterTurn, LangCode, LoggedInDoctor, Roster,
+  AppointmentDetail, Clinic, DayList, Doctor, DoctorProfile, Gender, InterpreterTurn, LangCode, LoggedInDoctor, Roster,
   SessionKind, SessionStart,
 } from "./types";
 
@@ -61,10 +61,10 @@ export const api = {
     }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
   me: () => request<LoggedInDoctor>("/api/auth/me"),
-  startSession: (appointmentId: number, kind: SessionKind, patientLang: LangCode) =>
+  startSession: (appointmentId: number, kind: SessionKind, patientLang: LangCode, patientGender: Gender | null) =>
     request<SessionStart>(`/api/appointments/${appointmentId}/sessions`, {
       method: "POST",
-      body: JSON.stringify({ kind, patient_lang: patientLang }),
+      body: JSON.stringify({ kind, patient_lang: patientLang, patient_gender: patientGender ?? undefined }),
     }),
   stopSession: (sessionId: number) =>
     request<{ session_id: number; ended_at: string; turns: InterpreterTurn[] }>(`/api/sessions/${sessionId}/stop`, {

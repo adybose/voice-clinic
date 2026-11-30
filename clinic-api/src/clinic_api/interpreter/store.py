@@ -16,6 +16,7 @@ def save_turn(session_id: int, record: TurnRecord) -> int:
             detected_lang=record.decision.detected_lang,
             source_text=record.source_text,
             translated_text=None if record.translation.unsure else record.translation.text,
+            corrected_text=record.translation.corrected_source,
             unsure=record.translation.unsure,
             stt_ms=record.stt_ms,
             translate_ms=record.translation.latency_ms,

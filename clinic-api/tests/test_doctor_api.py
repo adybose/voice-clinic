@@ -101,7 +101,7 @@ def test_day_list_visibility(api, engine, ai):
     assert public["can_open"] is False
     assert [r["time"] for r in public["appointments"]] == ["09:00", "09:15"]
     row = public["appointments"][0]
-    assert row["patient"] == {"name": "EN:आदित्य", "name_original": "आदित्य", "age": 35, "language": "hi-IN"}
+    assert row["patient"] == {"name": "EN:आदित्य", "name_original": "आदित्य", "age": 35, "gender": "male", "language": "hi-IN"}
     assert "complaint_en" not in row and "complaint_original" not in row
 
     other = api.get(url, headers=login(api, "ananya.rao@testhospital.example")).json()

@@ -25,8 +25,11 @@ const doctorTurn: InterpreterTurn = {
   source_lang: "en-IN", target_lang: "hi-IN",
 };
 
-function setup(factory: InterpreterFactory, onPatientLang = vi.fn()) {
-  render(<SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={onPatientLang} factory={factory} />);
+function setup(factory: InterpreterFactory, onPatientLang = vi.fn(), patientGender: "female" | "male" | null = null) {
+  render(
+    <SessionControls appointmentId={5} doctorLang="en-IN" patientLang="hi-IN" onPatientLang={onPatientLang}
+      patientGender={patientGender} factory={factory} />,
+  );
 }
 
 describe("interpreter controls", () => {
@@ -34,7 +37,7 @@ describe("interpreter controls", () => {
     const { factory, box } = fakeFactory();
     setup(factory);
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN");
+    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", null);
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /Patient speaks/ })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("Listening to doctor…");
@@ -42,6 +45,7 @@ describe("interpreter controls", () => {
     act(() => box.events!.onStatus("translating"));
     expect(screen.getByRole("status")).toHaveTextContent("Translating…");
     act(() => box.events!.onTurn(doctorTurn));
+    expect(screen.queryByText("आपको क्या परेशानी है?")).not.toBeInTheDocument(); // shown when its audio starts
     act(() => box.events!.onTiming(1, 600, 2100));
     act(() => box.events!.onStatus("speaking_to_patient"));
     expect(screen.getByRole("status")).toHaveTextContent("Speaking to patient…");
@@ -94,5 +98,34 @@ describe("interpreter controls", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
     act(() => box.events!.onEnded());
     expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument();
+  });
+
+  it("sends the patient voice the doctor picks, preselected from the booking", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory, vi.fn(), "female");
+    const group = screen.getByRole("group", { name: "Patient voice" });
+    expect(within(group).getByRole("button", { name: "Female" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(group).getByRole("button", { name: "Male" }));
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(box.start).toHaveBeenCalledWith(5, "consultation", "hi-IN", "male");
+    expect(within(group).getByRole("button", { name: "Female" })).toBeDisabled();
+  });
+
+  it("shows corrected words with what was heard, and skipped fragments greyed out", async () => {
+    const { factory, box } = fakeFactory();
+    setup(factory);
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    act(() => box.events!.onTurn({ ...doctorTurn, id: 7, source_text: "Where is your pen?",
+      corrected_text: "Where is your pain?", translated_text: "आपको दर्द कहाँ है?" }));
+    act(() => box.events!.onTiming(7, 300, 2300));
+    act(() => box.events!.onTurn({ id: 8, role: "patient", source_text: "ये।", translated_text: null,
+      unsure: true, skipped: true }));
+    const items = within(screen.getByRole("list", { name: "Transcript" })).getAllByRole("listitem");
+    expect(within(items[0]!).getByText("Where is your pain?")).toBeInTheDocument();
+    expect(within(items[0]!).getByText("heard: Where is your pen?")).toBeInTheDocument();
+    expect(within(items[0]!).getByText("आपको दर्द कहाँ है?")).toBeInTheDocument();
+    expect(items[1]).toHaveClass("turn-skipped");
+    expect(within(items[1]!).getByText("Not translated")).toBeInTheDocument();
+    expect(within(items[1]!).queryByText("Asked to repeat")).not.toBeInTheDocument();
   });
 });

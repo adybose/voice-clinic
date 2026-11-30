@@ -6,6 +6,7 @@ TurnRouter -- decides the speaker, translates, speaks the result in the
 TurnClock  -- times the first translated audio of each turn.
 """
 
+import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.transcriptions.language import Language
 
 from clinic_api.ai.lang import ENGLISH, HINDI, KANNADA, ODIA
-from clinic_api.interpreter.translate import Translation
+from clinic_api.interpreter.translate import ContextTurn, Translation
 from clinic_api.interpreter.turns import TurnDecision, TurnState
 
 PIPECAT_LANGUAGE = {HINDI: Language.HI_IN, ODIA: Language.OR_IN, KANNADA: Language.KN_IN, ENGLISH: Language.EN_IN}
@@ -96,16 +97,49 @@ class TurnRecord:
 SaveTurn = Callable[[TurnRecord], int]
 
 
+SENTENCE_END = (".", "?", "!", "।", "॥")
+HOLD_WORDS = 2  # a turn of at most this many words with no sentence end is held for the next one
+HOLD_SECS = 4.0
+CONTEXT_TURNS = 4
+
+
+def word_count(text: str) -> int:
+    return len(text.split())
+
+
+def has_letters(text: str) -> bool:
+    return any(ch.isalpha() for ch in text)
+
+
+def is_fragment(text: str) -> bool:
+    """'And', 'Okay, so': a pause cut the sentence; wait for the rest."""
+    return word_count(text) <= HOLD_WORDS and not text.rstrip().endswith(SENTENCE_END)
+
+
 class TurnRouter(FrameProcessor):
+    """Relays each utterance: who spoke, translate (with recent context), speak it
+    to the listener in the speaker's voice, save it, and tell the app.
+
+    Noise without letters is dropped. A short fragment without a sentence end is
+    held up to HOLD_SECS and joined with the next utterance. A short utterance the
+    translator is unsure about is skipped quietly; longer unclear ones get a
+    "please repeat" in the speaker's language (FR-C9)."""
+
     def __init__(self, state: TurnState, translate, save_turn: SaveTurn, stop_secs: float,
-                 clock: Callable[[], float] = now, **kwargs) -> None:
+                 clock: Callable[[], float] = now, voices: dict[str, str | None] | None = None,
+                 hold_secs: float = HOLD_SECS, **kwargs) -> None:
         super().__init__(**kwargs)
         self.state = state
         self._translate = translate
         self._save = save_turn
         self._stop_secs = stop_secs
         self._clock = clock
+        self._voices = voices or {}
+        self._hold_secs = hold_secs
         self._vad_stop: float | None = None
+        self._held: tuple[str, str | None, float, float] | None = None  # text, language, vad_stop, held_at
+        self._flush_task = None
+        self._history: list[ContextTurn] = []
 
     async def _status(self, status: str) -> None:
         await self.push_frame(RTVIServerMessageFrame(data={"type": "status", "status": status}))
@@ -123,23 +157,59 @@ class TurnRouter(FrameProcessor):
             await self._status(f"listening_{self.state.expected}")
             return
         if isinstance(frame, TranscriptionFrame) and direction == FrameDirection.DOWNSTREAM:
-            await self._handle(frame)
+            await self._on_transcript(frame)
             return
         await self.push_frame(frame, direction)
 
-    async def _handle(self, frame: TranscriptionFrame) -> None:
+    async def _on_transcript(self, frame: TranscriptionFrame) -> None:
         text = (frame.text or "").strip()
-        if not text:
-            return
         vad_stop = self._vad_stop or self._clock()
         self._vad_stop = None
-        stt_ms = int((self._clock() - vad_stop) * 1000)
+        if not has_letters(text):
+            logger.debug(f"dropping transcript without words: {text!r}")
+            return
         language = frame.language.value if isinstance(frame.language, Language) else frame.language
+        if self._held is not None:
+            held_text, held_lang, _, held_at = self._held
+            self._cancel_flush()
+            self._held = None
+            if self._clock() - held_at <= self._hold_secs:
+                text = f"{held_text} {text}"
+                language = language or held_lang
+        if is_fragment(text):
+            self._held = (text, language, vad_stop, self._clock())
+            self._flush_task = self.create_task(self._flush_later(), name="flush_held_fragment")
+            logger.debug(f"holding fragment {text!r}")
+            return
+        await self._relay(text, language, vad_stop)
+
+    def _cancel_flush(self) -> None:
+        if self._flush_task is not None and not self._flush_task.done():
+            self._flush_task.cancel()
+        self._flush_task = None
+
+    async def _flush_later(self) -> None:
+        await asyncio.sleep(self._hold_secs)
+        held, self._held = self._held, None
+        self._flush_task = None
+        if held is not None:
+            text, language, vad_stop, _ = held
+            await self._relay(text, language, vad_stop)
+
+    async def _relay(self, text: str, language: str | None, vad_stop: float) -> None:
+        stt_ms = int((self._clock() - vad_stop) * 1000)
         decision = self.state.decide(text, language)
         await self._status("translating")
-        result: Translation = await self._translate(text, decision.speaker_lang, decision.listener_lang)
-        self.state.complete(decision, result.unsure)
+        result: Translation = await self._translate(
+            text, decision.speaker_lang, decision.listener_lang, decision.role, list(self._history)
+        )
+        skipped = result.unsure and word_count(text) <= HOLD_WORDS
+        if skipped:
+            result.reason = result.reason or "too short to translate"
+        else:
+            self.state.complete(decision, result.unsure)
 
+        speaker_voice = self._voices.get(decision.role)
         turn_id = self._save(TurnRecord(decision, text, result, stt_ms))
         await self.push_frame(RTVIServerMessageFrame(data={
             "type": "turn",
@@ -150,21 +220,36 @@ class TurnRouter(FrameProcessor):
             "source_lang": decision.speaker_lang,
             "target_lang": decision.listener_lang,
             "source_text": text,
+            "corrected_text": result.corrected_source,
             "translated_text": result.text if not result.unsure else None,
             "unsure": result.unsure,
+            "skipped": skipped,
             "reason": result.reason,
+            "voice": None if skipped else speaker_voice,
             "stt_ms": stt_ms,
             "translate_ms": result.latency_ms,
         }))
+        if skipped:
+            logger.info(f"turn {turn_id}: short and unclear, not relayed: {text!r}")
+            await self._status(f"listening_{self.state.expected}")
+            return
+        if not result.unsure:
+            heard = result.corrected_source or text
+            self._history = (self._history + [ContextTurn(decision.role, heard)])[-CONTEXT_TURNS:]
 
         # Unsure: ask the same speaker to repeat, in their own language. Otherwise relay.
+        # Either way the words are spoken in the speaker's voice.
         if result.unsure:
             spoken, to_lang, listener = self.state.repeat_line(decision), decision.speaker_lang, decision.role
         else:
             spoken, to_lang, listener = result.text, decision.listener_lang, decision.listener
-        logger.info(f"turn {turn_id}: {decision.role}->{listener} unsure={result.unsure} "
+        voice = speaker_voice
+        logger.info(f"turn {turn_id}: {decision.role}->{listener} voice={voice} unsure={result.unsure} "
                     f"stt={stt_ms}ms translate={result.latency_ms}ms")
-        await self.push_frame(TTSUpdateSettingsFrame(delta=SarvamTTSService.Settings(language=PIPECAT_LANGUAGE[to_lang])))
+        tts = SarvamTTSService.Settings(language=PIPECAT_LANGUAGE[to_lang])
+        if voice:
+            tts.voice = voice
+        await self.push_frame(TTSUpdateSettingsFrame(delta=tts))
         await self.push_frame(TurnSpokenFrame(turn_id=turn_id, listener=listener,
                                               speech_end=vad_stop - self._stop_secs, spoken_at=self._clock()))
         await self.push_frame(TTSSpeakFrame(spoken, append_to_context=False))

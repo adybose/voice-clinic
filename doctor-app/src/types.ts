@@ -40,8 +40,11 @@ export interface PatientRef {
   name: string | null;
   name_original: string | null;
   age: number | null;
+  gender?: Gender | null;
   language: LangCode;
 }
+
+export type Gender = "female" | "male";
 
 export interface AppointmentSummary {
   id: number;
@@ -97,6 +100,8 @@ export interface SessionStart {
   kind: SessionKind;
   doctor_lang: LangCode;
   patient_lang: LangCode;
+  doctor_gender?: Gender | null;
+  patient_gender?: Gender | null;
   connection_url: string;
   ice_servers: string[];
 }
@@ -106,8 +111,12 @@ export interface InterpreterTurn {
   role: "doctor" | "patient";
   role_source?: string;
   source_text: string;
+  corrected_text?: string | null;
   translated_text: string | null;
   unsure: boolean;
+  skipped?: boolean;
+  /** Translation received but its audio has not started yet. */
+  pending?: boolean;
   reason?: string;
   source_lang?: LangCode;
   target_lang?: LangCode;

@@ -117,7 +117,8 @@ def lookup(session: Session, phone: str, now: datetime, tz: str) -> Household:
 
 
 def upsert_patient(
-    session: Session, phone: str, *, name: str | None, age: int | None, language: str, name_en: str | None = None
+    session: Session, phone: str, *, name: str | None, age: int | None, language: str, name_en: str | None = None,
+    gender: str | None = None,
 ) -> Patient:
     """Find this person on the phone by name, or add them to the household.
     An existing person is never renamed; a missing English name is filled in."""
@@ -126,6 +127,8 @@ def upsert_patient(
         patient = Patient(phone=phone, name=(name or "").strip() or None, name_key=name_key(name))
     if name_en and not patient.name_en:
         patient.name_en = name_en
+    if gender and not patient.gender:
+        patient.gender = gender
     if age is not None:
         patient.age = age
     patient.language = language

@@ -751,3 +751,38 @@ textarea {
   color: var(--warn);
   margin-left: 0;
 }
+
+.voice-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.seg {
+  border: none;
+  border-radius: 0;
+  min-height: 48px;
+}
+
+.seg-on {
+  background: var(--brand);
+  color: var(--brand-text);
+}
+
+.turn-skipped {
+  opacity: 0.6;
+}
+
+.turn-heard {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-style: italic;
+}

@@ -96,6 +96,21 @@ async def test_model_unsure_and_short_input():
     assert t.unsure is True and t.source == "none" and len(g.calls) == 1
 
 
+async def test_context_and_correction():
+    from clinic_api.interpreter.translate import ContextTurn
+    g = FakeGemini(lambda p: {"translation": "आपको दर्द कहाँ है?", "corrected_source": "Where is your pain?",
+                              "unsure": False, "reason": ""})
+    t = await translate_turn("Where is your pen?", "en-IN", "hi-IN", g, FakeSarvam(), role="doctor",
+                             context=[ContextTurn("patient", "मुझे गले में दर्द है।")])
+    prompt = g.calls[0][0]
+    assert "Patient: मुझे गले में दर्द है।" in prompt and prompt.endswith("Where is your pen?")
+    assert "misheard" in g.calls[0][1]["system"]
+    assert t.corrected_source == "Where is your pain?"
+    g.data = lambda p: {"translation": "दर्द", "corrected_source": "दर्द", "unsure": False, "reason": ""}
+    t = await translate_turn("Where is your pen?", "en-IN", "hi-IN", g, FakeSarvam())
+    assert t.corrected_source is None  # a 'correction' in the wrong language is ignored
+
+
 async def test_gemini_outage_uses_sarvam():
     t = await translate_turn("What is the problem?", "en-IN", "hi-IN", FakeGemini(fail=True), FakeSarvam())
     assert (t.text, t.source, t.unsure) == ("EN[What is the problem?]", "sarvam", False)
@@ -126,66 +141,141 @@ async def test_echo_gate_opens_after_the_tail():
     assert not gate.muted
 
 
-async def _router_run(state, translation: Translation, frames):
+async def _router_run(state, translation, frames, voices=None, hold_secs=0.05, clock=None):
+    """Runs TurnRouter over frames. `translation` is a Translation or a function (text) -> Translation."""
     saved = []
 
-    async def translate(text, src, dst):
-        saved.append(("translate", text, src, dst))
-        return translation
+    async def translate(text, src, dst, role, context):
+        saved.append(("translate", text, src, dst, role, [(c.role, c.text) for c in context]))
+        return translation(text) if callable(translation) else translation
 
     def save(record):
         saved.append(record)
-        return 42
+        return 40 + len([x for x in saved if not isinstance(x, tuple)])
 
-    t = [10.0]
-    router = TurnRouter(state, translate, save, stop_secs=0.8, clock=lambda: t[0])
+    router = TurnRouter(state, translate, save, stop_secs=0.8, clock=clock or (lambda: 10.0),
+                        voices=voices or {"doctor": "rahul", "patient": "priya"}, hold_secs=hold_secs)
     down, _ = await run_test(router, frames_to_send=frames)
     return down, saved
 
 
-async def test_router_relays_a_doctor_turn_in_hindi():
+def T(text, lang=Language.EN_IN):
+    return TranscriptionFrame(text, "u", "now", lang)
+
+
+def ok(text):
+    return Translation(text, False, "", "gemini", 900)
+
+
+def speaks(down):
+    return [f.text for f in down if isinstance(f, TTSSpeakFrame)]
+
+
+def settings_frames(down):
+    return [f.delta for f in down if isinstance(f, TTSUpdateSettingsFrame)]
+
+
+def turns(down):
+    return [f.data for f in down if isinstance(f, RTVIServerMessageFrame) and f.data["type"] == "turn"]
+
+
+async def test_router_relays_a_doctor_turn_in_hindi_in_the_doctors_voice():
     state = TurnState("en-IN", "hi-IN")
-    down, saved = await _router_run(
-        state,
-        Translation("आपको क्या परेशानी है?", False, "", "gemini", 900),
-        [VADUserStoppedSpeakingFrame(), TranscriptionFrame("What is the problem?", "u", "now", Language.EN_IN)],
-    )
-    assert saved[0] == ("translate", "What is the problem?", "en-IN", "hi-IN")
-    record = saved[1]
-    assert record.decision.role == DOCTOR and record.source_text == "What is the problem?"
-    kinds = [type(f) for f in down]
-    assert TTSUpdateSettingsFrame in kinds and TTSSpeakFrame in kinds and TurnSpokenFrame in kinds
-    settings = next(f for f in down if isinstance(f, TTSUpdateSettingsFrame))
-    assert settings.delta.language == Language.HI_IN
-    assert next(f for f in down if isinstance(f, TTSSpeakFrame)).text == "आपको क्या परेशानी है?"
-    msgs = [f.data for f in down if isinstance(f, RTVIServerMessageFrame)]
-    turn = next(m for m in msgs if m["type"] == "turn")
-    assert turn["id"] == 42 and turn["role"] == "doctor" and turn["translated_text"] == "आपको क्या परेशानी है?"
-    assert {"type": "status", "status": "translating"} in msgs
+    down, saved = await _router_run(state, ok("आपको क्या परेशानी है?"),
+                                    [VADUserStoppedSpeakingFrame(), T("What is the problem?")])
+    assert saved[0] == ("translate", "What is the problem?", "en-IN", "hi-IN", "doctor", [])
+    assert saved[1].decision.role == DOCTOR
+    assert speaks(down) == ["आपको क्या परेशानी है?"]
+    delta = settings_frames(down)[0]
+    assert delta.language == Language.HI_IN and delta.voice == "rahul"
+    assert TurnSpokenFrame in [type(f) for f in down]
+    turn = turns(down)[0]
+    assert turn["role"] == "doctor" and turn["translated_text"] == "आपको क्या परेशानी है?" and turn["skipped"] is False
+    assert {"type": "status", "status": "translating"} in [f.data for f in down if isinstance(f, RTVIServerMessageFrame)]
     assert state.expected == PATIENT
 
 
-async def test_router_asks_the_same_speaker_to_repeat_when_unsure():
+async def test_patient_words_use_the_patients_voice_and_context_flows():
     state = TurnState("en-IN", "hi-IN")
     down, saved = await _router_run(
-        state,
-        Translation("", True, "unclear", "gemini", 700),
-        [TranscriptionFrame("पेट", "u", "now", Language.HI_IN)],
-    )
-    speak = next(f for f in down if isinstance(f, TTSSpeakFrame))
-    assert speak.text == "माफ़ कीजिए, कृपया फिर से बोलिए।"
-    assert next(f for f in down if isinstance(f, TTSUpdateSettingsFrame)).delta.language == Language.HI_IN
-    turn = next(f.data for f in down if isinstance(f, RTVIServerMessageFrame) and f.data["type"] == "turn")
-    assert turn["unsure"] is True and turn["translated_text"] is None and turn["role"] == "patient"
+        state, lambda text: ok("I have throat pain." if "गले" in text else "आपको कहाँ दर्द है?"),
+        [T("मुझे गले में दर्द है।", Language.HI_IN), T("Where is your pain?")])
+    deltas = settings_frames(down)
+    assert (deltas[0].language, deltas[0].voice) == (Language.EN_IN, "priya")  # patient's words, her voice
+    assert (deltas[1].language, deltas[1].voice) == (Language.HI_IN, "rahul")
+    assert saved[2][5] == [("patient", "मुझे गले में दर्द है।")]  # second call sees the first turn
+
+
+async def test_unsure_longer_turn_asks_the_same_speaker_to_repeat():
+    state = TurnState("en-IN", "hi-IN")
+    down, _ = await _router_run(state, Translation("", True, "unclear", "gemini", 700),
+                                [T("मुझे वो वाली चीज़ चाहिए थी।", Language.HI_IN)])
+    assert speaks(down) == ["माफ़ कीजिए, कृपया फिर से बोलिए।"]
+    delta = settings_frames(down)[0]
+    assert (delta.language, delta.voice) == (Language.HI_IN, "priya")
+    turn = turns(down)[0]
+    assert turn["unsure"] is True and turn["skipped"] is False and turn["translated_text"] is None
     assert state.expected == PATIENT  # same speaker again
+
+
+async def test_short_unclear_turn_is_skipped_quietly():
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, Translation("", True, "", "gemini", 600), [T("ये।", Language.HI_IN)])
+    assert speaks(down) == [] and settings_frames(down) == []
+    turn = turns(down)[0]
+    assert turn["skipped"] is True and turn["unsure"] is True and turn["reason"]
+    assert state.expected == DOCTOR  # nothing was relayed
+
+
+async def test_noise_without_words_is_dropped():
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, ok("x"), [T("0"), T("…")])
+    assert saved == [] and turns(down) == [] and speaks(down) == []
+
+
+async def test_fragment_is_held_and_joined_with_the_next_utterance():
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, lambda text: ok("और यह पेट के अच्छे जीवाणुओं की दवा है।"),
+                                    [T("And"), T("this is a probiotic.")], hold_secs=2)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["And this is a probiotic."]
+    assert len(turns(down)) == 1
+
+
+async def test_held_fragment_is_translated_alone_after_the_wait():
+    from pipecat.tests.utils import SleepFrame
+
+    state = TurnState("en-IN", "hi-IN")
+    down, saved = await _router_run(state, ok("ठीक है, तो"), [T("Okay, so"), SleepFrame(sleep=0.2)], hold_secs=0.05)
+    assert [x[1] for x in saved if isinstance(x, tuple)] == ["Okay, so"]
+    assert speaks(down) == ["ठीक है, तो"]
 
 
 async def test_router_never_speaks_anything_but_translation_or_repeat():
     state = TurnState("en-IN", "hi-IN")
-    down, _ = await _router_run(state, Translation("नमस्ते", False, "", "gemini", 500),
-                                [TranscriptionFrame("Hello", "u", "now", Language.EN_IN),
-                                 TranscriptionFrame("   ", "u", "now", Language.EN_IN)])
-    assert [f.text for f in down if isinstance(f, TTSSpeakFrame)] == ["नमस्ते"]
+    down, _ = await _router_run(state, ok("नमस्ते"), [T("Hello there."), T("   ")])
+    assert speaks(down) == ["नमस्ते"]
+
+
+async def test_corrected_source_is_reported():
+    state = TurnState("en-IN", "hi-IN")
+    t = Translation("आपको दर्द कहाँ है?", False, "", "gemini", 800, corrected_source="Where is your pain?")
+    down, saved = await _router_run(state, t, [T("Where is your pen?")])
+    turn = turns(down)[0]
+    assert turn["source_text"] == "Where is your pen?" and turn["corrected_text"] == "Where is your pain?"
+
+
+def test_voices_by_gender(settings):
+    from clinic_api.interpreter.pipeline import SessionInfo, voices
+    s = settings.model_copy(update={"interpreter_voice_female": "priya", "interpreter_voice_male": "rahul"})
+    info = SessionInfo(1, 1, "consultation", "en-IN", "hi-IN", doctor_gender="female", patient_gender="male")
+    assert voices(info, s) == {"doctor": "priya", "patient": "rahul"}
+    assert voices(SessionInfo(1, 1, "consultation", "en-IN", "hi-IN"), s) == {"doctor": "rahul", "patient": "priya"}
+    assert voices(info, settings) == {"doctor": None, "patient": None}  # no voices configured
+
+
+def test_keyterms_within_sarvam_limit():
+    from clinic_api.interpreter.keyterms import KEYTERMS, KEYTERMS_LIMIT
+    assert 0 < len(KEYTERMS) <= KEYTERMS_LIMIT and "pain" in KEYTERMS and len(set(KEYTERMS)) == len(KEYTERMS)
 
 
 async def test_turn_clock_times_first_audio():
@@ -342,3 +432,19 @@ def test_offer_route_returns_500_when_the_pipeline_cannot_start(api, settings):
                      headers=login(api, "ananya.rao@testhospital.example")).json()
     r = api.post(start["connection_url"], json=asyncio.run(_aiortc_offer()))
     assert r.status_code == 500 and "could not start" in r.json()["detail"]
+
+
+def test_start_passes_genders_and_saves_the_doctors_choice(api, engine, manager, ai):
+    from clinic_api.models import Patient
+    ai["gemini"].data = dept("ENT", "Sore throat")
+    appt = book(api, name="Ruby", complaint="ଗଳା ବିନ୍ଧୁଛି", language="od-IN")["appointment_id"]
+    headers = login(api)  # Dr. Vikram Shetty: male
+    r = api.post(f"/api/appointments/{appt}/sessions", json={}, headers=headers).json()
+    assert (r["doctor_gender"], r["patient_gender"]) == ("male", "female")  # guessed at booking
+    info = manager._sessions[r["session_id"]].info
+    assert (info.doctor_gender, info.patient_gender) == ("male", "female")
+    r = api.post(f"/api/appointments/{appt}/sessions", json={"patient_gender": "male"}, headers=headers).json()
+    assert r["patient_gender"] == "male"
+    with Session(engine) as s:
+        assert s.exec(select(Patient)).one().gender == "male"
+    assert api.post(f"/api/appointments/{appt}/sessions", json={"patient_gender": "other"}, headers=headers).status_code == 422

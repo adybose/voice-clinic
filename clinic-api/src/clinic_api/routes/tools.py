@@ -281,7 +281,7 @@ async def book_appointment(
         return out
 
     patient = booking.upsert_patient(
-        session, phone, name=req.name, age=req.age, language=lang, name_en=english.name_en
+        session, phone, name=req.name, age=req.age, language=lang, name_en=english.name_en, gender=english.gender
     )
     department = booking.booking_department(result.department, req.age)
     # "Already booked" only for this patient in this department: another family

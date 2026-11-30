@@ -82,6 +82,7 @@ class Patient(Timestamped, table=True):
     phone: str = Field(index=True)
     name: str | None = None
     name_en: str | None = None  # Latin letters, for the doctor app
+    gender: str | None = None  # female | male; guessed from the name at booking, doctor can change it
     name_key: str = Field(default="", index=True)
     age: int | None = None
     language: str = "hi-IN"
@@ -101,6 +102,7 @@ class Doctor(Timestamped, table=True):
     mobile: str | None = None
     languages: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     password_hash: str | None = None
+    gender: str | None = None  # female | male: picks the interpreter voice for the doctor's words
 
 
 class Slot(Timestamped, table=True):
@@ -150,6 +152,7 @@ class Turn(Timestamped, table=True):
     detected_lang: str | None = None
     source_text: str
     translated_text: str | None = None
+    corrected_text: str | None = None  # the intended words when the transcript had a clear mishearing
     unsure: bool = False
     stt_ms: int | None = None
     translate_ms: int | None = None

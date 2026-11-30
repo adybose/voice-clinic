@@ -21,10 +21,11 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "translation": {"type": "string"},
+        "corrected_source": {"type": "string"},
         "unsure": {"type": "boolean"},
         "reason": {"type": "string"},
     },
-    "required": ["translation", "unsure", "reason"],
+    "required": ["translation", "corrected_source", "unsure", "reason"],
 }
 
 
@@ -32,6 +33,10 @@ def system_prompt(src: str, dst: str) -> str:
     s, d = lang_name(src), lang_name(dst)
     return (
         f"You are a medical interpreter between a doctor and a patient. Translate the speaker's words from {s} to {d}. "
+        "The words come from automatic speech recognition, so a word may be misheard. If a word is clearly a "
+        "misrecognition given the conversation (for example 'pen' when the patient spoke about pain), translate the "
+        "intended words and put the corrected sentence in corrected_source; otherwise leave corrected_source empty. "
+        "Use the earlier conversation only to understand the new words; translate only the new words. "
         f"Use simple spoken {d} for a person with little schooling, respectful form, no English words "
         f"(unless {d} is English), numbers as words when natural. Use these fixed terms:\n{glossary_text(src, dst)}\n"
         "Never add, answer, advise or explain: output only the translation of what was said. "
@@ -46,6 +51,24 @@ class Translation:
     reason: str
     source: str  # gemini | sarvam | none
     latency_ms: int
+    corrected_source: str | None = None
+
+
+@dataclass
+class ContextTurn:
+    role: str
+    text: str
+
+
+def build_input(text: str, role: str, context: list[ContextTurn]) -> str:
+    lines = []
+    if context:
+        lines.append("Earlier conversation (for understanding only):")
+        lines += [f"{t.role.capitalize()}: {t.text}" for t in context]
+        lines.append("")
+    lines.append(f"New words from the {role} to translate:")
+    lines.append(text)
+    return "\n".join(lines)
 
 
 def _letters(text: str) -> int:
@@ -57,23 +80,31 @@ def _in_script(text: str, lang: str) -> bool:
     return detected is None or detected == lang  # digits-only text has no script
 
 
-async def translate_turn(text: str, src: str, dst: str, gemini: GeminiClient, sarvam: SarvamClient) -> Translation:
+async def translate_turn(
+    text: str, src: str, dst: str, gemini: GeminiClient, sarvam: SarvamClient,
+    *, role: str = "speaker", context: list[ContextTurn] | None = None,
+) -> Translation:
     t0 = time.monotonic()
 
-    def done(out: str, unsure: bool, reason: str, source: str) -> Translation:
-        return Translation(out, unsure, reason, source, int((time.monotonic() - t0) * 1000))
+    def done(out: str, unsure: bool, reason: str, source: str, corrected: str | None = None) -> Translation:
+        return Translation(out, unsure, reason, source, int((time.monotonic() - t0) * 1000), corrected)
 
     if _letters(text) < 2:
         return done("", True, "too short to translate", "none")
     try:
-        res = await gemini.generate_json(text, system=system_prompt(src, dst), schema=SCHEMA, live=True)
+        res = await gemini.generate_json(
+            build_input(text, role, context or []), system=system_prompt(src, dst), schema=SCHEMA, live=True
+        )
         data = res.data if isinstance(res.data, dict) else {}
         out = str(data.get("translation") or "").strip()
         unsure = bool(data.get("unsure")) or not out
         reason = str(data.get("reason") or "")
+        corrected = str(data.get("corrected_source") or "").strip() or None
+        if corrected and (corrected == text or not _in_script(corrected, src)):
+            corrected = None  # only a same-language fix of the transcript counts
         if out and not _in_script(out, dst):
             return done(out, True, f"translation not in {lang_name(dst)}", "gemini")
-        return done(out, unsure, reason, "gemini")
+        return done(out, unsure, reason, "gemini", corrected)
     except GeminiUnavailable as e:
         log.warning("interpreter translation falling back to Sarvam: %s", e)
     try:

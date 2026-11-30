@@ -21,6 +21,7 @@ from clinic_api.ai.gemini import GeminiClient
 from clinic_api.ai.sarvam import SarvamClient
 from clinic_api.config import Settings
 from clinic_api.interpreter import store
+from clinic_api.interpreter.keyterms import KEYTERMS
 from clinic_api.interpreter.processors import PIPECAT_LANGUAGE, EchoGate, TurnClock, TurnRouter
 from clinic_api.interpreter.translate import translate_turn
 from clinic_api.interpreter.turns import TurnState
@@ -33,6 +34,18 @@ class SessionInfo:
     kind: str
     doctor_lang: str
     patient_lang: str
+    doctor_gender: str | None = None
+    patient_gender: str | None = None
+
+
+def voices(info: SessionInfo, settings: Settings) -> dict[str, str | None]:
+    """The voice that speaks each person's words: female or male, by that person's gender.
+    Unknown gender: female for the patient, male for the doctor (only matters if unset)."""
+    by_gender = {"female": settings.interpreter_voice_female or None, "male": settings.interpreter_voice_male or None}
+    return {
+        "doctor": by_gender[info.doctor_gender if info.doctor_gender in by_gender else "male"],
+        "patient": by_gender[info.patient_gender if info.patient_gender in by_gender else "female"],
+    }
 
 
 def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: Settings) -> PipelineTask:
@@ -43,7 +56,7 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     stop_secs = settings.interpreter_vad_stop_secs
     vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=stop_secs)))
     stt_settings = SarvamHttpSTTService.Settings(model=settings.interpreter_stt_model) if settings.interpreter_stt_model else None
-    stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings)
+    stt = SarvamHttpSTTService(api_key=settings.sarvam_api_key, settings=stt_settings, keyterms=KEYTERMS)
     tts = SarvamTTSService(
         api_key=settings.sarvam_api_key,
         voice_id=settings.sarvam_tts_speaker or None,
@@ -51,14 +64,15 @@ def build_task(connection: SmallWebRTCConnection, info: SessionInfo, settings: S
     )
     gemini, sarvam = GeminiClient(settings), SarvamClient(settings)
 
-    async def translate(text: str, src: str, dst: str):
-        return await translate_turn(text, src, dst, gemini, sarvam)
+    async def translate(text: str, src: str, dst: str, role: str, context):
+        return await translate_turn(text, src, dst, gemini, sarvam, role=role, context=context)
 
     router = TurnRouter(
         TurnState(info.doctor_lang, info.patient_lang),
         translate,
         save_turn=lambda record: store.save_turn(info.session_id, record),
         stop_secs=stop_secs,
+        voices=voices(info, settings),
     )
     clock = TurnClock(save_timing=store.save_timing)
     pipeline = Pipeline([transport.input(), EchoGate(), vad, stt, router, tts, clock, transport.output()])

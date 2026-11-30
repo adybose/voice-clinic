@@ -137,6 +137,7 @@ export default function AppointmentDetailPage() {
           doctorLang={a.language_pair.doctor}
           patientLang={patientLang}
           onPatientLang={setPatientLang}
+          patientGender={a.patient.gender ?? null}
         />
       )}
       <PrescriptionForm />

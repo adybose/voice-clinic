@@ -30,8 +30,10 @@ def english_from_prompt(prompt: str) -> dict:
     def en(key):
         value = fields.get(key, "").strip()
         return f"EN:{value}" if value else ""
+    name = fields.get("Patient's name", "")
+    gender = "female" if name.strip().lower().startswith(("ruby", "रूबी", "ରୁବି", "meera", "sita")) else "male" if name else "unknown"
     return {"name_en": en("Patient's name"), "since_when_en": en("Since when"),
-            "current_medicines_en": en("Current medicines")}
+            "current_medicines_en": en("Current medicines"), "gender": gender}
 
 
 class FakeSarvam:

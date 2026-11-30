@@ -13,7 +13,7 @@ from clinic_api.auth import current_doctor
 from clinic_api.db import get_session
 from clinic_api.interpreter.manager import PipelineStartError, SessionManager, ice_servers
 from clinic_api.interpreter.pipeline import SessionInfo
-from clinic_api.models import Appointment, AppointmentStatus, Doctor, InterpreterSession, Slot, Turn
+from clinic_api.models import Appointment, AppointmentStatus, Doctor, InterpreterSession, Patient, Slot, Turn
 
 router = APIRouter(prefix="/api", tags=["interpreter"])
 
@@ -25,12 +25,14 @@ def get_manager(request: Request) -> SessionManager:
 class StartRequest(BaseModel):
     kind: Literal["consultation", "prescription"] = "consultation"
     patient_lang: str | None = None
+    patient_gender: Literal["female", "male"] | None = None  # the doctor's choice; saved on the patient
 
 
 def _turn(t: Turn) -> dict:
     return {
         "id": t.id, "role": t.role, "role_source": t.role_source, "detected_lang": t.detected_lang,
-        "source_text": t.source_text, "translated_text": t.translated_text, "unsure": t.unsure,
+        "source_text": t.source_text, "corrected_text": t.corrected_text, "translated_text": t.translated_text,
+        "unsure": t.unsure,
         "stt_ms": t.stt_ms, "translate_ms": t.translate_ms, "tts_first_audio_ms": t.tts_first_audio_ms,
         "total_ms": t.total_ms, "created_at": t.created_at.isoformat(),
     }
@@ -70,6 +72,11 @@ async def start_session(
             old.ended_at = datetime.now(UTC)
             session.add(old)
 
+    patient = session.get(Patient, appt.patient_id)
+    if req.patient_gender and patient.gender != req.patient_gender:
+        patient.gender = req.patient_gender
+        session.add(patient)
+
     sess = InterpreterSession(appointment_id=appointment_id, kind=req.kind,
                               doctor_lang=doctor.language, patient_lang=patient_lang)
     session.add(sess)
@@ -78,12 +85,17 @@ async def start_session(
         session.add(appt)
     session.commit()
     session.refresh(sess)
-    key = manager.register(SessionInfo(sess.id, appointment_id, sess.kind, sess.doctor_lang, sess.patient_lang))
+    key = manager.register(SessionInfo(
+        sess.id, appointment_id, sess.kind, sess.doctor_lang, sess.patient_lang,
+        doctor_gender=doctor.gender, patient_gender=patient.gender,
+    ))
     return {
         "session_id": sess.id,
         "kind": sess.kind,
         "doctor_lang": sess.doctor_lang,
         "patient_lang": sess.patient_lang,
+        "doctor_gender": doctor.gender,
+        "patient_gender": patient.gender,
         "connection_url": f"/api/sessions/{sess.id}/offer?key={key}",
         "ice_servers": ice_servers(manager.settings),
     }

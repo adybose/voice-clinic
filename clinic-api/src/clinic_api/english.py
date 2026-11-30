@@ -20,6 +20,7 @@ class EnglishDetails:
     since_when_en: str | None
     current_medicines_en: str | None
     source: str = "gemini"
+    gender: str | None = None  # female | male, guessed from the name
 
 
 SCHEMA = {
@@ -28,8 +29,9 @@ SCHEMA = {
         "name_en": {"type": "string"},
         "since_when_en": {"type": "string"},
         "current_medicines_en": {"type": "string"},
+        "gender": {"type": "string", "enum": ["female", "male", "unknown"]},
     },
-    "required": ["name_en", "since_when_en", "current_medicines_en"],
+    "required": ["name_en", "since_when_en", "current_medicines_en", "gender"],
 }
 
 SYSTEM = (
@@ -39,6 +41,7 @@ SYSTEM = (
     "since_when_en: the patient's answer to 'Since when has this problem been there?', translated to short plain English. "
     "current_medicines_en: the patient's answer to 'Are you taking any medicines now?', translated to short plain English; "
     "in Hindi and Odia people say they 'eat' a medicine (दवा खाना, ଔଷଧ ଖାଇବା), which means taking it. "
+    "gender: the patient's likely gender judged only from the name (female, male, or unknown if the name does not tell). "
     "Translate faithfully, add nothing, and return an empty string for an empty field."
 )
 
@@ -62,8 +65,8 @@ async def english_details(
 ) -> EnglishDetails:
     name = (name or "").strip()
     latin_name = name if name and _latin(name) else None
-    if not any([name and not latin_name, since_when, current_medicines]):
-        return EnglishDetails(latin_name, None, None, source="none")
+    if not any([name, since_when, current_medicines]):
+        return EnglishDetails(None, None, None, source="none")
     prompt = (
         f"Language: {lang_name(language)}\n"
         f"Patient's name: {name}\n"
@@ -73,10 +76,12 @@ async def english_details(
     try:
         res = await gemini.generate_json(prompt, system=SYSTEM, schema=SCHEMA, live=True)
         data = res.data if isinstance(res.data, dict) else {}
+        gender = data.get("gender")
         return EnglishDetails(
             latin_name or _clean(data.get("name_en")),
             _clean(data.get("since_when_en")) if since_when else None,
             _clean(data.get("current_medicines_en")) if current_medicines else None,
+            gender=gender if gender in ("female", "male") else None,
         )
     except GeminiUnavailable as e:
         log.warning("english details falling back to Sarvam: %s", e)

@@ -48,6 +48,8 @@ class Settings(BaseModel):
     interpreter_vad_stop_secs: float = 0.8  # silence that ends an utterance
     interpreter_stt_model: str = ""  # blank = Pipecat's default streaming model (saaras:v4)
     webrtc_ice_servers: str = ""  # comma-separated STUN/TURN URLs; blank works on the same Wi-Fi
+    interpreter_voice_female: str = ""  # Sarvam bulbul voice for women's words; blank = Sarvam default
+    interpreter_voice_male: str = ""  # Sarvam bulbul voice for men's words; blank = Sarvam default
 
     # Demo
     doctor_demo_password: str = ""  # one password for every seeded doctor (provider login)

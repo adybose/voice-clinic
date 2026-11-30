@@ -52,6 +52,7 @@ def _patient(patient: Patient, appt: Appointment) -> dict:
         "name": patient.name_en or patient.name,
         "name_original": patient.name,
         "age": patient.age,
+        "gender": patient.gender,
         "language": appt.language,
     }
 

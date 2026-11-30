@@ -30,13 +30,14 @@ async def backfill(engine, settings: Settings, gemini, sarvam) -> dict[str, int]
         seed = {name: (i, langs) for i, (name, *_rest, langs) in enumerate(DOCTORS)}
         password_hash = None
         for d in session.exec(select(Doctor)).all():
-            if d.name not in seed or (d.email and d.password_hash and d.languages):
+            if d.name not in seed or (d.email and d.password_hash and d.languages and d.gender):
                 continue
             i, langs = seed[d.name]
             password_hash = password_hash or demo_password_hash(settings)
             profile = doctor_profile(i, d.name, settings)
             d.email, d.mobile = d.email or profile["email"], d.mobile or profile["mobile"]
             d.languages = d.languages or langs
+            d.gender = d.gender or profile["gender"]
             d.password_hash = d.password_hash or password_hash
             session.add(d)
             counts["doctors"] += 1
@@ -56,6 +57,7 @@ async def backfill(engine, settings: Settings, gemini, sarvam) -> dict[str, int]
             )
             if needs_name and english.name_en:
                 patient.name_en = english.name_en
+                patient.gender = patient.gender or english.gender
                 session.add(patient)
                 counts["patients"] += 1
             appt.since_when_en = appt.since_when_en or english.since_when_en
@@ -66,12 +68,16 @@ async def backfill(engine, settings: Settings, gemini, sarvam) -> dict[str, int]
             session.commit()
             counts["appointments"] += 1
 
-        for patient in session.exec(select(Patient).where(Patient.name_en == None)).all():  # noqa: E711
-            if not patient.name:
+        for patient in session.exec(select(Patient)).all():
+            if not patient.name or (patient.name_en and patient.gender):
                 continue
             english = await english_details(patient.name, None, None, patient.language, gemini, sarvam)
-            if english.name_en:
-                patient.name_en = english.name_en
+            changed = False
+            if english.name_en and not patient.name_en:
+                patient.name_en, changed = english.name_en, True
+            if english.gender and not patient.gender:
+                patient.gender, changed = english.gender, True
+            if changed:
                 session.add(patient)
                 counts["patients"] += 1
         session.commit()

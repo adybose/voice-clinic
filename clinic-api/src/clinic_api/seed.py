@@ -14,6 +14,7 @@ from clinic_api.db import get_engine
 from clinic_api.models import DepartmentRow, Department, Doctor, Slot
 
 # (name, department, interpreter language, name in Devanagari, name in Odia script, spoken languages)
+# Gender (for the interpreter voice) is in DOCTOR_GENDER.
 DOCTORS = [
     ("Dr. Ananya Rao", Department.GENERAL_MEDICINE, "en-IN", "अनन्या राव", "ଅନନ୍ୟା ରାଓ", ["English", "Hindi"]),
     ("Dr. Suresh Gowda", Department.GENERAL_MEDICINE, "kn-IN", "सुरेश गौड़ा", "ସୁରେଶ ଗୌଡା", ["Kannada", "English"]),
@@ -24,13 +25,19 @@ DOCTORS = [
     ("Dr. Vikram Shetty", Department.ENT, "en-IN", "विक्रम शेट्टी", "ବିକ୍ରମ ଶେଟ୍ଟି", ["English", "Kannada"]),
 ]
 
+DOCTOR_GENDER = {
+    "Dr. Ananya Rao": "female", "Dr. Suresh Gowda": "male", "Dr. Meera Iyer": "female", "Dr. Kavita Patnaik": "female",
+    "Dr. Rahul Hegde": "male", "Dr. Farah Khan": "female", "Dr. Vikram Shetty": "male",
+}
+
 
 def doctor_profile(index: int, name: str, settings: Settings) -> dict:
     """Demo login and contact details. The `.example` domain is reserved, and the
     mobiles are display-only: nothing ever dials or texts them."""
     first, last = name.removeprefix("Dr. ").lower().split()[:2]
     slug = re.sub(r"[^a-z0-9]+", "", (settings.hospital_name or "clinic").lower()) or "clinic"
-    return {"email": f"{first}.{last}@{slug}.example", "mobile": f"+91 90000 0000{index + 1}"}
+    return {"email": f"{first}.{last}@{slug}.example", "mobile": f"+91 90000 0000{index + 1}",
+            "gender": DOCTOR_GENDER.get(name)}
 
 
 def demo_password_hash(settings: Settings) -> str:

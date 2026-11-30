@@ -334,4 +334,20 @@ Clinic API 8100 · doctor app 5173 · Dograh UI 3010 / API 8000 · Postgres 5543
   | Hindi → English, run 2 | 508 | 1181 | 350 | 2845 |
 
   `total_ms` includes the 0.8 s end-of-turn silence. Above the 2.5 s budget: translation is the largest part (T5.4).
+- **No audio in the browser (fixed 30 Nov):** `@pipecat-ai/small-webrtc-transport` 1.11 calls `onTrackStarted(track)` for the remote (interpreter) audio with **no participant**; only the local mic comes with a local participant. The app now plays any audio track that isn't local, and calls `audio.play()` during the Start tap so autoplay rules can't block it.
+- **Voices by speaker gender:** `Doctor.gender` (seed) and `Patient.gender` (guessed from the name by the booking's English-details Gemini call; backfilled; the doctor can switch Female/Male before Start, and the choice is saved on the patient). Each turn is spoken in the *speaker's* voice: `INTERPRETER_VOICE_FEMALE` (e.g. priya) or `INTERPRETER_VOICE_MALE` (e.g. rahul), set per turn with `TTSUpdateSettingsFrame(Settings(language, voice))`. A "please repeat" line uses the speaker's own voice. The app shows a translation when its audio starts (`turn_timing`).
+- **First real conversation (session 5, 25 turns):** roles were correct, total 2.4–3.9 s. Four turns were needless "please repeat" prompts on fragments ("Okay, so", "And", "ये।") or noise ("0"), and one mishearing ("Where is your pen?" for pain) was translated literally. Changes:
+  - Transcripts without letters are dropped.
+  - A transcript of ≤ 2 words without a sentence end is held up to 4 s and joined to the next utterance.
+  - A ≤ 2-word utterance the translator is unsure about is shown greyed "Not translated", with no prompt and no change of expected speaker.
+  - The translator gets the last 4 turns as context and may return `corrected_source` for a clear speech-recognition mistake. It is stored in `turns.corrected_text` and shown with "heard: …", so the doctor still sees the raw transcript.
+  - Sarvam STT gets ≤ 50 `keyterms` (symptoms, body parts, medicine words in English, Hindi and Odia; `interpreter/keyterms.py`).
+- **E2E check with voices (Ruby, Odia booking):** doctor turn → Odia in voice rahul (195 audio frames played); patient turn → English in voice priya (179 frames).
+
+  | Turn | stt_ms | translate_ms | tts_first_audio_ms | total_ms |
+  | --- | --- | --- | --- | --- |
+  | Doctor → Odia | 1040 | 2022 | 308 | 4179 |
+  | Patient → English | 551 | 1759 | 210 | 3326 |
+
+  Translation stays the largest part; this is T5.4.
 

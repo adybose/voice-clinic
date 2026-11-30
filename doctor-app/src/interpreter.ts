@@ -1,7 +1,7 @@
 import { PipecatClient } from "@pipecat-ai/client-js";
 import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
 import { api } from "./api";
-import type { InterpreterStatus, InterpreterTurn, LangCode, SessionKind, SessionStart } from "./types";
+import type { Gender, InterpreterStatus, InterpreterTurn, LangCode, SessionKind, SessionStart } from "./types";
 
 export interface InterpreterEvents {
   onStatus: (status: InterpreterStatus) => void;
@@ -12,7 +12,7 @@ export interface InterpreterEvents {
 }
 
 export interface InterpreterClient {
-  start: (appointmentId: number, kind: SessionKind, patientLang: LangCode) => Promise<SessionStart>;
+  start: (appointmentId: number, kind: SessionKind, patientLang: LangCode, patientGender: Gender | null) => Promise<SessionStart>;
   stop: () => Promise<InterpreterTurn[]>;
 }
 
@@ -68,10 +68,10 @@ export const createInterpreter: InterpreterFactory = (events, audio) => {
   let transportState = "new";
 
   return {
-    async start(appointmentId, kind, patientLang) {
+    async start(appointmentId, kind, patientLang, patientGender) {
       unlockAudio(audio);
       events.onStatus("connecting");
-      session = await api.startSession(appointmentId, kind, patientLang);
+      session = await api.startSession(appointmentId, kind, patientLang, patientGender);
       stopping = false;
       client = new PipecatClient({
         transport: new SmallWebRTCTransport({ iceServers: session.ice_servers.map((urls) => ({ urls })) }),

@@ -24,17 +24,30 @@ export default function Transcript({ turns, patientLang }: { turns: InterpreterT
     <ol className="transcript" aria-label="Transcript">
       {turns.map((t) => {
         const fromPatient = t.role === "patient";
+        const srcLang = t.source_lang ?? (fromPatient ? patientLang : "en-IN");
         return (
-          <li key={t.id} className={fromPatient ? "turn turn-patient" : "turn turn-doctor"}>
+          <li
+            key={t.id}
+            className={`turn ${fromPatient ? "turn-patient" : "turn-doctor"}${t.skipped ? " turn-skipped" : ""}`}
+          >
             <div className="turn-head">
               <strong>{fromPatient ? "Patient" : "Doctor"}</strong>
-              {t.unsure && <span className="chip chip-warn">Asked to repeat</span>}
-              <Latency ms={t.total_ms} />
+              {t.skipped ? (
+                <span className="chip chip-muted">Not translated</span>
+              ) : (
+                t.unsure && <span className="chip chip-warn">Asked to repeat</span>
+              )}
+              {!t.skipped && <Latency ms={t.total_ms} />}
             </div>
-            <p className="turn-src" lang={t.source_lang ?? (fromPatient ? patientLang : "en-IN")}>
-              {t.source_text}
+            <p className="turn-src" lang={srcLang}>
+              {t.corrected_text ?? t.source_text}
             </p>
-            {t.translated_text && (
+            {t.corrected_text && (
+              <p className="turn-heard" lang={srcLang}>
+                heard: {t.source_text}
+              </p>
+            )}
+            {t.translated_text && !t.pending && (
               <p className="turn-dst" lang={t.target_lang ?? (fromPatient ? "en-IN" : patientLang)}>
                 {t.translated_text}
               </p>
